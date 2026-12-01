@@ -1,4 +1,4 @@
-import { FlightDetails, UserPreferences } from './jetLagAlgorithm';
+import { FlightDetails, UserPreferences, ScheduleOverrides } from './jetLagAlgorithm';
 
 export interface SavedTrip {
   id: string;
@@ -6,6 +6,7 @@ export interface SavedTrip {
   updatedAt: string;
   flight: FlightDetails;
   prefs: UserPreferences;
+  overrides?: ScheduleOverrides;
 }
 
 const STORAGE_KEY = 'chrono_healer_saved_trips_v2';
@@ -64,6 +65,18 @@ export function deleteTrip(id: string): SavedTrip[] {
     }
   }
   return next;
+}
+
+export function clearAllSavedTrips(): void {
+  const storage = getStorage();
+  if (storage) {
+    try {
+      storage.removeItem(STORAGE_KEY);
+      storage.removeItem(ACTIVE_TRIP_KEY);
+    } catch {
+      // Ignore
+    }
+  }
 }
 
 export function loadActiveTripId(): string | null {

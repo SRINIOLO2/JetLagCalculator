@@ -22,6 +22,14 @@ export type EventType =
 export type AdaptationSpeed = 'SLOW' | 'AVERAGE' | 'FAST';
 export type AdjustmentStrategy = 'PRE_FLIGHT' | 'ARRIVAL_ONLY';
 
+export interface DayActualOverride {
+  actualSleepStartUtc?: string;
+  actualSleepEndUtc?: string;
+  actualMealStartUtc?: string;
+}
+
+export type ScheduleOverrides = Record<number, DayActualOverride>;
+
 export interface JetLagEvent {
   id: string;
   type: EventType;
@@ -33,6 +41,7 @@ export interface JetLagEvent {
   dayOffset: number;
   displayTimezone: string;
   citationIds?: number[];
+  isLoggedActual?: boolean;
 }
 
 export interface FlightDetails {
@@ -133,7 +142,8 @@ export function applyFlightDelay(
 
 export function generateJetLagSchedule(
   flight: FlightDetails,
-  prefs: UserPreferences
+  prefs: UserPreferences,
+  overrides: ScheduleOverrides = {}
 ): JetLagEvent[] {
   const depUtc = fromZonedTime(flight.departureTimeLocal, flight.originTimezone);
   const arrUtc = fromZonedTime(flight.arrivalTimeLocal, flight.destinationTimezone);
@@ -150,7 +160,6 @@ export function generateJetLagSchedule(
 
   const rateConfig = ASYMMETRIC_RATES[prefs.speed] ?? ASYMMETRIC_RATES.AVERAGE;
   const baseRate = isEastward ? rateConfig.east : rateConfig.west;
-  // Melatonin provides a modest phase-shift boost (~0.15h/day) when enabled
   const ratePerDay = prefs.useMelatonin ? Math.min(2.0, baseRate + 0.15) : baseRate;
 
   const totalAdaptationDays = isShortTripAnchor
@@ -203,15 +212,25 @@ export function generateJetLagSchedule(
 
   const totalSteps = preFlightDays + postFlightDays + 1;
 
+  // Track most recent logged sleep deviation to smoothly bridge subsequent days
+  let activeDeviationMinutes = 0;
+  let lastLoggedDayOffset: number | null = null;
+
   for (let dayOffset = -preFlightDays; dayOffset <= postFlightDays; dayOffset++) {
     const stepIndex = dayOffset + preFlightDays + 1; // 1 .. totalSteps
     const fraction = Math.min(1, stepIndex / totalSteps);
 
-    // Eastward advances clock (earlier sleep in origin wall-clock = negative minutes shift)
-    // Westward (including antidromic) delays clock (later sleep = positive minutes shift)
-    const cumulativeShiftMinutes = isShortTripAnchor
+    const baseShiftMinutes = isShortTripAnchor
       ? 0
       : Math.round((isEastward ? -1 : 1) * absShift * 60 * fraction);
+
+    // Apply decaying carry-over from any prior day's logged actual wake deviation
+    let bridgeMinutes = 0;
+    if (lastLoggedDayOffset !== null && dayOffset > lastLoggedDayOffset && activeDeviationMinutes !== 0) {
+      const remainingSpan = Math.max(1, postFlightDays - lastLoggedDayOffset + 1);
+      const stepsRemaining = Math.max(0, postFlightDays - dayOffset + 1);
+      bridgeMinutes = Math.round(activeDeviationMinutes * (stepsRemaining / (remainingSpan + 1)));
+    }
 
     const dayCalendarDate = format(
       addDays(parseISO(`${depDatePrefix}T00:00:00`), dayOffset),
@@ -221,12 +240,11 @@ export function generateJetLagSchedule(
     const baseBedLocalStr = `${dayCalendarDate}T${String(bedH).padStart(2, '0')}:${String(bedM).padStart(2, '0')}:00`;
     let baseBedUtc = fromZonedTime(baseBedLocalStr, flight.originTimezone);
 
-    // If normal bedtime is after midnight (e.g. 01:00), it belongs to the night following dayCalendarDate
     if (bedH < 12) {
       baseBedUtc = addMinutes(baseBedUtc, 24 * 60);
     }
 
-    let sleepStart = addMinutes(baseBedUtc, cumulativeShiftMinutes);
+    let sleepStart = addMinutes(baseBedUtc, baseShiftMinutes + bridgeMinutes);
     let sleepEnd = addMinutes(sleepStart, baseSleepMinutes);
 
     const displayTz = dayOffset < 0 ? flight.originTimezone : flight.destinationTimezone;
@@ -239,7 +257,7 @@ export function generateJetLagSchedule(
 
     let sleepTruncatedByFlight = false;
 
-    // Resolve conflicts with active boarding window
+    // Resolve conflicts with active boarding/landing windows for planned schedule
     if (isBefore(sleepStart, boardingEnd) && isAfter(sleepEnd, boardingStart)) {
       sleepTruncatedByFlight = true;
       if (isBefore(sleepStart, boardingStart) && differenceInMinutes(boardingStart, sleepStart) >= 180) {
@@ -249,7 +267,6 @@ export function generateJetLagSchedule(
       }
     }
 
-    // Resolve conflicts with active landing window
     if (isBefore(sleepStart, landingEnd) && isAfter(sleepEnd, landingStart)) {
       sleepTruncatedByFlight = true;
       if (isAfter(sleepEnd, landingEnd) && differenceInMinutes(sleepEnd, landingEnd) >= 180) {
@@ -257,6 +274,30 @@ export function generateJetLagSchedule(
       } else {
         sleepEnd = landingStart;
       }
+    }
+
+    const plannedScheduledSleepEnd = sleepEnd;
+    const dayOverride = overrides[dayOffset];
+    const hasLoggedSleep = Boolean(
+      dayOverride?.actualSleepStartUtc || dayOverride?.actualSleepEndUtc
+    );
+
+    if (hasLoggedSleep) {
+      if (dayOverride?.actualSleepStartUtc) {
+        sleepStart = new Date(dayOverride.actualSleepStartUtc);
+      }
+      if (dayOverride?.actualSleepEndUtc) {
+        sleepEnd = new Date(dayOverride.actualSleepEndUtc);
+      } else {
+        sleepEnd = addMinutes(sleepStart, baseSleepMinutes);
+      }
+      if (differenceInMinutes(sleepEnd, sleepStart) < 120) {
+        sleepEnd = addMinutes(sleepStart, 120);
+      }
+
+      const rawDev = differenceInMinutes(sleepEnd, plannedScheduledSleepEnd);
+      activeDeviationMinutes = Math.max(-360, Math.min(360, rawDev));
+      lastLoggedDayOffset = dayOffset;
     }
 
     const actualSleepMins = differenceInMinutes(sleepEnd, sleepStart);
@@ -272,20 +313,25 @@ export function generateJetLagSchedule(
         type: 'SLEEP',
         startTime: sleepStart,
         endTime: sleepEnd,
-        title: isShortTripAnchor
-          ? `Home-Anchored Sleep (${hoursFormatted}h) — ${dayLabel}`
-          : `Target Sleep (${hoursFormatted}h) — ${dayLabel}`,
-        description: isShortTripAnchor
-          ? `Short-trip protocol: stay anchored to ${originLabel} home sleep hours to avoid double jet lag.`
-          : antidromic
-            ? `Antidromic westward delay window (easier than advancing ${Math.round(24 - absShift)}h east). Use an eye mask if in transit.`
-            : `Sleep window shifted for ${isEastward ? 'eastward advance' : 'westward delay'}. Use an eye mask and earplugs if in transit.`,
+        title: hasLoggedSleep
+          ? `Logged Sleep (${hoursFormatted}h) — ${dayLabel}`
+          : isShortTripAnchor
+            ? `Home-Anchored Sleep (${hoursFormatted}h) — ${dayLabel}`
+            : `Target Sleep (${hoursFormatted}h) — ${dayLabel}`,
+        description: hasLoggedSleep
+          ? 'Updated from your logged sleep/wake times; downstream light, meal, and recovery cues have recalculated.'
+          : isShortTripAnchor
+            ? `Short-trip protocol: stay anchored to ${originLabel} home sleep hours to avoid double jet lag.`
+            : antidromic
+              ? `Antidromic westward delay window (easier than advancing ${Math.round(24 - absShift)}h east). Use an eye mask if in transit.`
+              : `Sleep window shifted for ${isEastward ? 'eastward advance' : 'westward delay'}. Use an eye mask and earplugs if in transit.`,
         explanation: isShortTripAnchor
           ? `For trips of 3 days or less across ≥3 time zones, staying on home time prevents double circadian disruption. Estimated biological Tmin: ${tMinFormatted}.`
           : `Estimated biological DLMO: ${dlmoFormatted}, Tmin: ${tMinFormatted}. Because the human clock averages τ ≈ 24.2h, delaying westward is biologically faster than advancing eastward.`,
         dayOffset,
         displayTimezone: displayTz,
         citationIds: isShortTripAnchor ? [2] : [1, 2],
+        isLoggedActual: hasLoggedSleep,
       });
 
       // Light exposure windows based on Phase Response Curve (PRC) relative to Tmin, non-overlapping with SLEEP
@@ -303,8 +349,6 @@ export function generateJetLagSchedule(
           citationIds: [1, 2],
         });
       } else if (isEastward) {
-        // Eastward (Phase Advance): Dim light / blue-blockers BEFORE early bedtime so endogenous
-        // melatonin (DLMO) rises smoothly without overlapping active sleep; Seek bright light upon wake (after Tmin).
         events.push({
           id: `avoid-light-${dayOffset}`,
           type: 'AVOID_LIGHT',
@@ -331,7 +375,6 @@ export function generateJetLagSchedule(
           citationIds: [1, 2],
         });
       } else {
-        // Westward (Phase Delay — including Antidromic): Seek bright light in evening before sleep, Avoid early morning glare.
         events.push({
           id: `seek-light-${dayOffset}`,
           type: 'SEEK_LIGHT',
@@ -379,28 +422,46 @@ export function generateJetLagSchedule(
         });
       }
 
-      // Meal timing advice (Peripheral Clock Entrainment) — staggered before caffeine window
-      const breakfastStart = addMinutes(sleepEnd, 15);
+      // Meal timing advice (supports logged actual meal timestamp)
+      const hasLoggedMeal = Boolean(dayOverride?.actualMealStartUtc);
+      const breakfastStart = hasLoggedMeal
+        ? new Date(dayOverride!.actualMealStartUtc!)
+        : addMinutes(sleepEnd, 15);
+      const breakfastEnd = addMinutes(breakfastStart, 45);
+
       events.push({
         id: `meal-breakfast-${dayOffset}`,
         type: 'MEAL',
         startTime: breakfastStart,
-        endTime: addMinutes(breakfastStart, 45),
-        title: 'Anchor Meal (High-Protein Breakfast)',
-        description: 'Eat a protein-rich meal shortly after waking and hydrate with electrolytes.',
+        endTime: breakfastEnd,
+        title: hasLoggedMeal
+          ? 'Logged Anchor Meal (Peripheral Clock)'
+          : 'Anchor Meal (High-Protein Breakfast)',
+        description: hasLoggedMeal
+          ? 'Recorded actual meal time; peripheral metabolic rhythm updated.'
+          : 'Eat a protein-rich meal shortly after waking and hydrate with electrolytes.',
         explanation:
           'Peripheral clocks in your liver and gut synchronize to feeding-fasting cycles. Anchoring breakfast to target morning time resets metabolic rhythms.',
         dayOffset,
         displayTimezone: displayTz,
         citationIds: [3, 4],
+        isLoggedActual: hasLoggedMeal,
       });
 
-      // Caffeine guidance (if enabled) — starts +60m after wake and respects AASM 7h cutoff before next sleep
+      // Caffeine guidance (staggered clear of breakfast and respects AASM 7h cutoff before next sleep)
       if (prefs.useCaffeine) {
-        const cafStart = addMinutes(sleepEnd, 60);
+        let cafStart = addMinutes(sleepEnd, 60);
+        let rawCafEnd = addMinutes(sleepEnd, 180);
+
+        if (isBefore(breakfastStart, rawCafEnd) && isAfter(breakfastEnd, cafStart)) {
+          cafStart = breakfastEnd;
+          if (differenceInMinutes(rawCafEnd, cafStart) < 60) {
+            rawCafEnd = addMinutes(cafStart, 90);
+          }
+        }
+
         const nextSleepApprox = addMinutes(sleepStart, 24 * 60);
         const aasmCutoff = addMinutes(nextSleepApprox, -420); // 7h before next sleep
-        const rawCafEnd = addMinutes(sleepEnd, 180);
         const cafEnd = isBefore(aasmCutoff, rawCafEnd) ? aasmCutoff : rawCafEnd;
 
         if (differenceInMinutes(cafEnd, cafStart) >= 30) {
@@ -421,12 +482,11 @@ export function generateJetLagSchedule(
       }
     }
 
-    // Strategic Nap if main sleep was truncated below 5 hours (300 mins) or completely overlapped by flight
-    if (sleepTruncatedByFlight || actualSleepMins < 300) {
+    // Strategic Nap if main sleep was truncated or logged under 5 hours (300 mins)
+    if ((sleepTruncatedByFlight && !hasLoggedSleep) || actualSleepMins < 300) {
       let napStart = addMinutes(sleepEnd, 300);
       let napEnd = addMinutes(napStart, 25);
 
-      // Keep recovery nap clear of active boarding and landing buffers
       if (isBefore(napStart, boardingEnd) && isAfter(napEnd, boardingStart)) {
         napStart = boardingEnd;
         napEnd = addMinutes(napStart, 25);
@@ -436,7 +496,6 @@ export function generateJetLagSchedule(
         napEnd = addMinutes(napStart, 25);
       }
 
-      // Respect AASM cutoff: nap should end at least 6h before next target sleep
       const nextSleepCutoff = addMinutes(sleepStart, 18 * 60);
       if (isBefore(napEnd, nextSleepCutoff)) {
         events.push({
@@ -447,7 +506,7 @@ export function generateJetLagSchedule(
           title: 'Strategic Power Nap (25 mins)',
           description: 'Take a brief 20–25 minute recovery nap. Set an alarm so you avoid deep slow-wave sleep inertia.',
           explanation:
-            'Because flight transit shortened core sleep, a 20–25 minute nap clears homeostatic sleep pressure while ending ≥6h before tonight’s target bedtime.',
+            'Because core sleep was under 5 hours, a 20–25 minute nap clears homeostatic sleep pressure while ending ≥6h before tonight’s target bedtime.',
           dayOffset,
           displayTimezone: displayTz,
           citationIds: [4],

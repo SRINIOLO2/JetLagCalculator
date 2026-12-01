@@ -950,9 +950,94 @@ details[open] > summary .agenda-chevron {
 
 /* Unified Agenda Rows & Clickable Footnotes */
 .agenda-card {
-  padding: 0.4rem 0.9rem;
+  padding: 0.55rem 0.9rem 0.4rem;
   display: flex;
   flex-direction: column;
+}
+
+.agenda-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-bottom: 0.55rem;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.agenda-count-label {
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.agenda-expand-btn {
+  min-block-size: 32px;
+  padding: 0.3rem 0.65rem;
+  font-size: 0.76rem;
+}
+
+.logged-pill {
+  display: inline-block;
+  margin-right: 0.35rem;
+  padding: 0.06rem 0.38rem;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  color: #10B981;
+  font-size: 0.66rem;
+  font-weight: 700;
+}
+
+.actual-log-panel {
+  margin: 0.45rem 0 0.35rem 3.2rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: 12px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.actual-log-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  font-size: 0.8rem;
+}
+
+.actual-log-quick-btns {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.mini-action-btn {
+  min-block-size: 34px;
+  padding: 0.3rem 0.65rem;
+  font-size: 0.76rem;
+}
+
+.actual-log-inputs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  align-items: end;
+  gap: 0.5rem;
+}
+
+.actual-log-inputs label {
+  margin: 0;
+  font-size: 0.72rem;
+}
+
+.actual-log-inputs input {
+  padding: 0.42rem 0.6rem;
+  font-size: 0.8rem;
+  min-block-size: 36px;
 }
 
 .agenda-row {
@@ -1628,6 +1713,58 @@ select:focus {
   color: var(--accent-soft);
 }
 
+.calendar-helper-link {
+  margin-top: 0.5rem;
+  font-size: 0.76rem;
+}
+
+.danger-outline-btn {
+  color: #F87171;
+  border-color: rgba(248, 113, 113, 0.35);
+}
+
+.danger-outline-btn:hover {
+  border-color: #EF4444;
+  background: rgba(239, 68, 68, 0.1);
+}
+
+.danger-confirm-box {
+  padding: 0.75rem 0.85rem;
+  border-radius: 12px;
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  background: rgba(239, 68, 68, 0.08);
+  font-size: 0.8rem;
+}
+
+.danger-confirm-box p {
+  margin: 0 0 0.65rem;
+  color: var(--text-main);
+}
+
+.danger-confirm-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.btn-danger {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #DC2626;
+  color: white;
+  border: none;
+  border-radius: 10px;
+  padding: 0.5rem 0.8rem;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btn-danger:hover {
+  background: #B91C1C;
+}
+
 @media (max-width: 480px) {
   .swimlane-gutter {
     width: 68px;
@@ -1638,7 +1775,8 @@ select:focus {
     font-size: 0.65rem;
   }
 
-  .agenda-science {
+  .agenda-science,
+  .actual-log-panel {
     margin-left: 0;
   }
 

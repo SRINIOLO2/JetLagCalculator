@@ -21,7 +21,7 @@ This document defines the architectural invariants, scientific reference boundar
    - `AVOID_LIGHT` and `SEEK_LIGHT` must never overlap active `SLEEP` or `NAP` timestamps (`startA < endB && startB < endA === false`).
    - Staggered post-wake cues (`MEAL` before `CAFFEINE`) and `MELATONIN` must not collide on the same visual swimlane track (`vitest` Test #8 in `src/utils/__tests__/jetLagAlgorithm.test.ts`).
 6. **PWA Cache-Busting Discipline**:
-   - Whenever modifying `src/app/` UI, styles, or client routing, bump `CACHE_NAME` in `public/sw.js` (currently `'chrono-healer-pwa-v3.0'`) so installed iOS/iPadOS/Android PWAs fetch fresh HTML (`Network-First`) and refresh static assets immediately when back online.
+   - Whenever modifying `src/app/` UI, styles, or client routing, bump `CACHE_NAME` in `public/sw.js` (currently `'chrono-healer-pwa-v3.1'`) so installed iOS/iPadOS/Android PWAs fetch fresh HTML (`Network-First`) and refresh static assets immediately when back online.
 
 ---
 
@@ -33,12 +33,12 @@ Two research and architecture reference documents live in [`docs/`](./docs):
 
 To prevent assuming unimplemented roadmap features already exist in code, keep the following boundary in mind:
 
-| Capability | Current Implementation (`v3.0.0`) | Future Research Roadmap (`docs/`) |
+| Capability | Current Implementation (`v3.1.0`) | Future Research Roadmap (`docs/`) |
 |---|---|---|
 | **Core Engine** | Deterministic $T_{\min}$/$\text{DLMO}$-anchored rule engine with asymmetric East/West rates ($\tau \approx 24.2\text{h}$), `PRE_FLIGHT` up to 3d / `ARRIVAL_ONLY`. | Continuous Forger-Jewett-Kronauer (1999) differential oscillator solver. |
 | **Extreme / Short Trips** | Normalizes $\Delta TZ$ across `[-12h, +12h]`, applies **Antidromic Westward Delay** for `+9h..+12h` Eastward, and supports optional **Short-Trip ($\le 3\text{d}$) Home Anchor**. | Multi-leg layover optimization. |
 | **Cutoffs & Citations** | Enforces AASM 7h caffeine cutoff, 25m power nap ($\ge 6\text{h}$ before bedtime), and attaches numbered `citationIds` (`[1]`–`[4]`) to every event. | Peak advance melatonin timing (`5–6h` before habitual bedtime) & optional wake-time delay dose. |
-| **In-Flight Adaptivity** | Live top "Right Now" banner, one-tap offline delay (`-30m`, `+30m`, `+1h`, `+2h`) & diversion shifter, and optional Circadian Auto-Theme. | Missed-window quick-logging ("I missed this light window") & wearable sleep sync (HealthKit / Oura / Garmin). |
+| **In-Flight & Live Adaptivity** | Live top "Right Now" banner, offline delay/diversion shifter, and **Live Actual Sleep & Meal Logging** (recalculates downstream cues & bridges subsequent days offline). | Missed-light-window quick-logging, wearable sleep sync (HealthKit / Oura / Garmin), & client-side Google Calendar OAuth sync. |
 
 ---
 
@@ -70,8 +70,8 @@ npm run lint
 npm run build
 ```
 
-- **Automated Test Suites (`vitest.config.ts`)**: `19` tests across 3 files:
+- **Automated Test Suites (`vitest.config.ts`)**: `20` tests across 3 files:
   - `src/utils/__tests__/airports.test.ts` (5 tests: IATA/city search, label formatting, timezone resolution, flight lookup/presets)
-  - `src/utils/__tests__/jetLagAlgorithm.test.ts` (11 tests: IANA wall-clock parsing, IDL shortest path, adaptation speed rates, `PRE_FLIGHT` vs. `ARRIVAL_ONLY`, melatonin/caffeine toggles, meal & truncated-sleep nap rules, `applyFlightDelay`, non-overlapping light/sleep/cue verification, antidromic `+9h..+12h` westward delay, short-trip home anchor, and `citationIds`)
-  - `src/utils/__tests__/icsGenerator.test.ts` (3 tests: RFC 5545 `.ics` output with `VALARM` triggers, offline `localStorage` trip CRUD, and `settingsStorage` defaults/persistence)
+  - `src/utils/__tests__/jetLagAlgorithm.test.ts` (12 tests: IANA wall-clock parsing, IDL shortest path, adaptation speed rates, `PRE_FLIGHT` vs. `ARRIVAL_ONLY`, melatonin/caffeine toggles, meal & truncated-sleep nap rules, `applyFlightDelay`, non-overlapping light/sleep/cue verification, antidromic `+9h..+12h` westward delay, short-trip home anchor, `citationIds`, and live actual sleep/meal recalculation)
+  - `src/utils/__tests__/icsGenerator.test.ts` (3 tests: RFC 5545 `.ics` output with `VALARM` triggers, offline `localStorage` trip CRUD, and `settingsStorage` / full reset persistence)
 - When fixing a bug or adding a scheduling rule, write a deterministic failing test in `src/utils/__tests__/` first, watch it fail, and then implement the minimal production code to make it pass.

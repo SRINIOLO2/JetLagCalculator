@@ -59,3 +59,15 @@ export function saveAppSettings(settings: AppSettings): AppSettings {
   }
   return settings;
 }
+
+export function resetAppSettings(): AppSettings {
+  const storage = getStorage();
+  if (storage) {
+    try {
+      storage.removeItem(SETTINGS_STORAGE_KEY);
+    } catch {
+      // Ignore
+    }
+  }
+  return { ...DEFAULT_APP_SETTINGS };
+}

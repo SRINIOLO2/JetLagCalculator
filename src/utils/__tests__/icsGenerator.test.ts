@@ -1,7 +1,12 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { generateICS } from '../icsGenerator';
-import { loadSavedTrips, saveTrip, deleteTrip, SavedTrip } from '../tripStorage';
-import { loadAppSettings, saveAppSettings, DEFAULT_APP_SETTINGS } from '../settingsStorage';
+import { loadSavedTrips, saveTrip, deleteTrip, clearAllSavedTrips, SavedTrip } from '../tripStorage';
+import {
+  loadAppSettings,
+  saveAppSettings,
+  resetAppSettings,
+  DEFAULT_APP_SETTINGS,
+} from '../settingsStorage';
 import { JetLagEvent } from '../jetLagAlgorithm';
 
 describe('ICS Generator & Offline Trip Storage', () => {
@@ -124,6 +129,34 @@ describe('ICS Generator & Offline Trip Storage', () => {
       expect(reloaded.demoMode).toBe(true);
       expect(reloaded.themeMode).toBe('light');
       expect(reloaded.autoCircadianTheme).toBe(true);
+
+      // Full reset clears settings and saved trips cleanly
+      const reset = resetAppSettings();
+      expect(reset).toEqual(DEFAULT_APP_SETTINGS);
+      expect(loadAppSettings()).toEqual(DEFAULT_APP_SETTINGS);
+
+      saveTrip({
+        id: 'trip-reset-check',
+        name: 'LAX → HND',
+        updatedAt: '2026-11-30T00:00:00.000Z',
+        flight: {
+          originTimezone: 'America/Los_Angeles',
+          destinationTimezone: 'Asia/Tokyo',
+          departureTimeLocal: '2026-12-01T11:00',
+          arrivalTimeLocal: '2026-12-02T15:00',
+        },
+        prefs: {
+          normalBedtime: '23:00',
+          normalWakeTime: '07:00',
+          strategy: 'PRE_FLIGHT',
+          speed: 'AVERAGE',
+          useMelatonin: true,
+          useCaffeine: true,
+        },
+      });
+      expect(loadSavedTrips()).toHaveLength(1);
+      clearAllSavedTrips();
+      expect(loadSavedTrips()).toHaveLength(0);
     });
   });
 });

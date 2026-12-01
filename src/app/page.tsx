@@ -11,6 +11,7 @@ import {
   AdaptationSpeed,
   AdjustmentStrategy,
   EventType,
+  ScheduleOverrides,
 } from '@/utils/jetLagAlgorithm';
 import { generateICS } from '@/utils/icsGenerator';
 import {
@@ -24,12 +25,14 @@ import {
   loadSavedTrips,
   saveTrip,
   deleteTrip,
+  clearAllSavedTrips,
   loadActiveTripId,
   SavedTrip,
 } from '@/utils/tripStorage';
 import {
   loadAppSettings,
   saveAppSettings,
+  resetAppSettings,
   DEFAULT_APP_SETTINGS,
   AppSettings,
   ThemeMode,
@@ -71,6 +74,8 @@ import {
   Smartphone,
   Monitor,
   ExternalLink,
+  RotateCcw,
+  ChevronsUpDown,
 } from 'lucide-react';
 
 type PrimaryTab = 'PLANNER' | 'TIMELINE';
@@ -144,6 +149,30 @@ function getEventLane(type: EventType): SwimlaneKey {
   }
 }
 
+function createDefaultFlight(): FlightDetails {
+  const tomorrow = format(addDays(new Date(), 1), 'yyyy-MM-dd');
+  const dayAfter = format(addDays(new Date(), 2), 'yyyy-MM-dd');
+  return {
+    flightNumber: undefined,
+    originCode: 'JFK',
+    destinationCode: 'LHR',
+    departureTimeLocal: `${tomorrow}T18:30`,
+    arrivalTimeLocal: `${dayAfter}T06:30`,
+    originTimezone: 'America/New_York',
+    destinationTimezone: 'Europe/London',
+  };
+}
+
+const DEFAULT_USER_PREFS: UserPreferences = {
+  normalBedtime: '23:00',
+  normalWakeTime: '07:00',
+  strategy: 'PRE_FLIGHT',
+  speed: 'AVERAGE',
+  useMelatonin: true,
+  useCaffeine: true,
+  shortTripStayHome: false,
+};
+
 export default function Home() {
   const [mounted, setMounted] = useState(false);
   const [isOnline, setIsOnline] = useState(true);
@@ -156,6 +185,7 @@ export default function Home() {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [researchSectionOpen, setResearchSectionOpen] = useState(false);
   const [activeCitationId, setActiveCitationId] = useState<number | null>(null);
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
 
   // PWA Install Prompt State
   const [deferredInstallPrompt, setDeferredInstallPrompt] =
@@ -169,29 +199,12 @@ export default function Home() {
   const [originInput, setOriginInput] = useState('JFK - New York (America/New_York)');
   const [destInput, setDestInput] = useState('LHR - London (Europe/London)');
 
-  const [flight, setFlight] = useState<FlightDetails>(() => {
-    const tomorrow = format(addDays(new Date(), 1), 'yyyy-MM-dd');
-    const dayAfter = format(addDays(new Date(), 2), 'yyyy-MM-dd');
-    return {
-      flightNumber: undefined,
-      originCode: 'JFK',
-      destinationCode: 'LHR',
-      departureTimeLocal: `${tomorrow}T18:30`,
-      arrivalTimeLocal: `${dayAfter}T06:30`,
-      originTimezone: 'America/New_York',
-      destinationTimezone: 'Europe/London',
-    };
-  });
-
-  const [prefs, setPrefs] = useState<UserPreferences>({
-    normalBedtime: '23:00',
-    normalWakeTime: '07:00',
-    strategy: 'PRE_FLIGHT',
-    speed: 'AVERAGE',
-    useMelatonin: true,
-    useCaffeine: true,
-    shortTripStayHome: false,
-  });
+  const [flight, setFlight] = useState<FlightDetails>(createDefaultFlight);
+  const [prefs, setPrefs] = useState<UserPreferences>(DEFAULT_USER_PREFS);
+  const [overrides, setOverrides] = useState<ScheduleOverrides>({});
+  const [sleepStartDrafts, setSleepStartDrafts] = useState<Record<number, string>>({});
+  const [sleepEndDrafts, setSleepEndDrafts] = useState<Record<number, string>>({});
+  const [mealStartDrafts, setMealStartDrafts] = useState<Record<number, string>>({});
 
   const [schedule, setSchedule] = useState<JetLagEvent[]>([]);
   const [selectedDayOffset, setSelectedDayOffset] = useState<number | 'ALL'>(0);
@@ -221,7 +234,6 @@ export default function Home() {
     setIsOnline(typeof navigator !== 'undefined' ? navigator.onLine : true);
     setSettings(loadAppSettings());
 
-    // Detect standalone PWA mode & iOS Safari for Home Screen install guidance
     const standaloneCheck =
       window.matchMedia('(display-mode: standalone)').matches ||
       Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
@@ -230,7 +242,6 @@ export default function Home() {
     const iosDevice = /iPad|iPhone|iPod/.test(ua) || (ua.includes('Mac') && 'ontouchend' in document);
     setIsIosSafari(iosDevice && !standaloneCheck);
 
-    // Track OS / Browser color scheme preference
     const colorQuery = window.matchMedia('(prefers-color-scheme: dark)');
     setSystemPrefersDark(colorQuery.matches);
     const handleColorChange = (e: MediaQueryListEvent) => setSystemPrefersDark(e.matches);
@@ -257,12 +268,15 @@ export default function Home() {
     const initialTrip = storedTrips.find(t => t.id === lastId) || storedTrips[0];
 
     if (initialTrip) {
-      setActiveTripId(initialTrip.id);
-      setFlight(initialTrip.flight);
-      setPrefs({
+      const restoredPrefs: UserPreferences = {
         ...initialTrip.prefs,
         shortTripStayHome: Boolean(initialTrip.prefs.shortTripStayHome),
-      });
+      };
+      const restoredOverrides: ScheduleOverrides = initialTrip.overrides || {};
+      setActiveTripId(initialTrip.id);
+      setFlight(initialTrip.flight);
+      setPrefs(restoredPrefs);
+      setOverrides(restoredOverrides);
       setFlightNumberQuery(initialTrip.flight.flightNumber || '');
       setOriginInput(
         initialTrip.flight.originCode
@@ -274,7 +288,11 @@ export default function Home() {
           ? `${initialTrip.flight.destinationCode} (${initialTrip.flight.destinationTimezone})`
           : initialTrip.flight.destinationTimezone
       );
-      const initialSchedule = generateJetLagSchedule(initialTrip.flight, initialTrip.prefs);
+      const initialSchedule = generateJetLagSchedule(
+        initialTrip.flight,
+        restoredPrefs,
+        restoredOverrides
+      );
       setSchedule(initialSchedule);
 
       const nowMs = Date.now();
@@ -282,7 +300,7 @@ export default function Home() {
       const tripEndMs = initialSchedule[initialSchedule.length - 1]?.endTime.getTime() ?? 0;
       setActiveTab(nowMs >= tripStartMs && nowMs <= tripEndMs ? 'TIMELINE' : 'PLANNER');
     } else {
-      setSchedule(generateJetLagSchedule(flight, prefs));
+      setSchedule(generateJetLagSchedule(flight, prefs, {}));
     }
 
     const timer = setInterval(() => setNow(new Date()), 30000);
@@ -296,7 +314,6 @@ export default function Home() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Sync native <dialog> open/close state cleanly
   useEffect(() => {
     const dialog = menuDialogRef.current;
     if (!dialog) return;
@@ -305,21 +322,31 @@ export default function Home() {
     } else if (!isMenuOpen && dialog.open) {
       dialog.close();
     }
+    if (!isMenuOpen) {
+      setConfirmResetOpen(false);
+    }
   }, [isMenuOpen]);
+
+  // In Simple Mode (!showAdvancedOptions), hide MELATONIN & CAFFEINE across schedule, banner, & export
+  const visibleSchedule = useMemo(() => {
+    if (settings.showAdvancedOptions) return schedule;
+    return schedule.filter(ev => ev.type !== 'MELATONIN' && ev.type !== 'CAFFEINE');
+  }, [schedule, settings.showAdvancedOptions]);
 
   // Determine current active event (prioritized) & next upcoming event for the Top "Now" Banner
   const { primaryActiveEvent, secondaryActiveEvents, nextEvent } = useMemo(() => {
     const currentMs = now.getTime();
-    const active = schedule
+    const active = visibleSchedule
       .filter(e => e.startTime.getTime() <= currentMs && e.endTime.getTime() >= currentMs)
       .sort((a, b) => (EVENT_PRIORITY[a.type] ?? 99) - (EVENT_PRIORITY[b.type] ?? 99));
-    const upcoming = schedule.find(e => e.startTime.getTime() > currentMs) || schedule[0];
+    const upcoming =
+      visibleSchedule.find(e => e.startTime.getTime() > currentMs) || visibleSchedule[0];
     return {
       primaryActiveEvent: active[0] || null,
       secondaryActiveEvents: active.slice(1),
       nextEvent: upcoming,
     };
-  }, [schedule, now]);
+  }, [visibleSchedule, now]);
 
   // Compute effective Light / Dark theme (Base Theme + optional Circadian Auto-Theme override)
   const { effectiveTheme, circadianThemeLabel } = useMemo(() => {
@@ -377,6 +404,35 @@ export default function Home() {
     return undefined;
   };
 
+  const persistCurrentTrip = (
+    nextFlight: FlightDetails,
+    nextPrefs: UserPreferences,
+    nextOverrides: ScheduleOverrides
+  ) => {
+    const tripId = activeTripId || `trip-${Date.now()}`;
+    const origCode =
+      nextFlight.originCode ||
+      nextFlight.originTimezone.split('/').pop()?.replace(/_/g, ' ') ||
+      'Origin';
+    const destCode =
+      nextFlight.destinationCode ||
+      nextFlight.destinationTimezone.split('/').pop()?.replace(/_/g, ' ') ||
+      'Dest';
+    const tripName = `${origCode} → ${destCode}${
+      nextFlight.flightNumber ? ` (${nextFlight.flightNumber})` : ''
+    }`;
+    const updatedList = saveTrip({
+      id: tripId,
+      name: tripName,
+      updatedAt: new Date().toISOString(),
+      flight: nextFlight,
+      prefs: nextPrefs,
+      overrides: nextOverrides,
+    });
+    setSavedTrips(updatedList);
+    setActiveTripId(tripId);
+  };
+
   const executeFlightLookup = async (rawCode: string) => {
     if (!rawCode.trim()) return;
     setFlightNumberQuery(rawCode);
@@ -398,7 +454,8 @@ export default function Home() {
         destinationTimezone: result.destination.tz,
       };
       setFlight(nextFlight);
-      setSchedule(generateJetLagSchedule(nextFlight, prefs));
+      setOverrides({});
+      setSchedule(generateJetLagSchedule(nextFlight, prefs, {}));
       if (result.source === 'online') {
         setLookupStatus(
           `${result.origin.iata} → ${result.destination.iata} (${result.airline}) loaded via ADSBDB callsign lookup. ${
@@ -443,7 +500,8 @@ export default function Home() {
       destinationCode: nextDestCode,
     };
     setFlight(swappedFlight);
-    setSchedule(generateJetLagSchedule(swappedFlight, prefs));
+    setOverrides({});
+    setSchedule(generateJetLagSchedule(swappedFlight, prefs, {}));
   };
 
   const handleGenerateAndSave = (e?: React.FormEvent) => {
@@ -464,24 +522,16 @@ export default function Home() {
     };
 
     setFlight(updatedFlight);
-    const events = generateJetLagSchedule(updatedFlight, prefs);
+    setOverrides({});
+    setSleepStartDrafts({});
+    setSleepEndDrafts({});
+    setMealStartDrafts({});
+    const events = generateJetLagSchedule(updatedFlight, prefs, {});
     setSchedule(events);
     setSelectedDayOffset(0);
     setHighlightedEventId(null);
 
-    const tripId = activeTripId || `trip-${Date.now()}`;
-    const tripName = `${origCode} → ${destCode}${
-      updatedFlight.flightNumber ? ` (${updatedFlight.flightNumber})` : ''
-    }`;
-    const updatedList = saveTrip({
-      id: tripId,
-      name: tripName,
-      updatedAt: new Date().toISOString(),
-      flight: updatedFlight,
-      prefs,
-    });
-    setSavedTrips(updatedList);
-    setActiveTripId(tripId);
+    persistCurrentTrip(updatedFlight, prefs, {});
     setActiveTab('TIMELINE');
   };
 
@@ -497,20 +547,8 @@ export default function Home() {
       setDestInput(rerouteInput);
       setRerouteInput('');
     }
-    setSchedule(generateJetLagSchedule(shiftedFlight, prefs));
-
-    const tripId = activeTripId || `trip-${Date.now()}`;
-    const tripName = `${shiftedFlight.originCode || 'Origin'} → ${
-      shiftedFlight.destinationCode || 'Dest'
-    }`;
-    const updatedList = saveTrip({
-      id: tripId,
-      name: tripName,
-      updatedAt: new Date().toISOString(),
-      flight: shiftedFlight,
-      prefs,
-    });
-    setSavedTrips(updatedList);
+    setSchedule(generateJetLagSchedule(shiftedFlight, prefs, overrides));
+    persistCurrentTrip(shiftedFlight, prefs, overrides);
 
     const sign = minutes >= 0 ? `+${minutes}m` : `${minutes}m`;
     setDelayNotice(
@@ -519,13 +557,139 @@ export default function Home() {
     setTimeout(() => setDelayNotice(''), 4000);
   };
 
+  // Live Sleep & Meal Actual-Time Logging Handlers (Advanced Mode)
+  const handleApplySleepOverride = (
+    dayOffset: number,
+    displayTz: string,
+    startLocalStr: string,
+    endLocalStr: string
+  ) => {
+    try {
+      const startUtc = fromZonedTime(startLocalStr, displayTz).toISOString();
+      const endUtc = fromZonedTime(endLocalStr, displayTz).toISOString();
+      const nextOverrides: ScheduleOverrides = {
+        ...overrides,
+        [dayOffset]: {
+          ...overrides[dayOffset],
+          actualSleepStartUtc: startUtc,
+          actualSleepEndUtc: endUtc,
+        },
+      };
+      setOverrides(nextOverrides);
+      setSchedule(generateJetLagSchedule(flight, prefs, nextOverrides));
+      persistCurrentTrip(flight, prefs, nextOverrides);
+    } catch {
+      // Ignore malformed datetime input
+    }
+  };
+
+  const handleWokeUpNow = (event: JetLagEvent) => {
+    const wakeNowIso = new Date().toISOString();
+    const nextOverrides: ScheduleOverrides = {
+      ...overrides,
+      [event.dayOffset]: {
+        ...overrides[event.dayOffset],
+        actualSleepStartUtc:
+          overrides[event.dayOffset]?.actualSleepStartUtc || event.startTime.toISOString(),
+        actualSleepEndUtc: wakeNowIso,
+      },
+    };
+    setOverrides(nextOverrides);
+    setSleepEndDrafts(prev => ({
+      ...prev,
+      [event.dayOffset]: formatInTimeZone(new Date(wakeNowIso), event.displayTimezone, "yyyy-MM-dd'T'HH:mm"),
+    }));
+    setSchedule(generateJetLagSchedule(flight, prefs, nextOverrides));
+    persistCurrentTrip(flight, prefs, nextOverrides);
+  };
+
+  const handleApplyMealOverride = (
+    dayOffset: number,
+    displayTz: string,
+    mealLocalStr: string
+  ) => {
+    try {
+      const mealUtc = fromZonedTime(mealLocalStr, displayTz).toISOString();
+      const nextOverrides: ScheduleOverrides = {
+        ...overrides,
+        [dayOffset]: {
+          ...overrides[dayOffset],
+          actualMealStartUtc: mealUtc,
+        },
+      };
+      setOverrides(nextOverrides);
+      setSchedule(generateJetLagSchedule(flight, prefs, nextOverrides));
+      persistCurrentTrip(flight, prefs, nextOverrides);
+    } catch {
+      // Ignore malformed datetime input
+    }
+  };
+
+  const handleAteNow = (event: JetLagEvent) => {
+    const mealNowIso = new Date().toISOString();
+    const nextOverrides: ScheduleOverrides = {
+      ...overrides,
+      [event.dayOffset]: {
+        ...overrides[event.dayOffset],
+        actualMealStartUtc: mealNowIso,
+      },
+    };
+    setOverrides(nextOverrides);
+    setMealStartDrafts(prev => ({
+      ...prev,
+      [event.dayOffset]: formatInTimeZone(new Date(mealNowIso), event.displayTimezone, "yyyy-MM-dd'T'HH:mm"),
+    }));
+    setSchedule(generateJetLagSchedule(flight, prefs, nextOverrides));
+    persistCurrentTrip(flight, prefs, nextOverrides);
+  };
+
+  const handleClearEventOverride = (dayOffset: number, kind: 'SLEEP' | 'MEAL') => {
+    const existing = { ...(overrides[dayOffset] || {}) };
+    if (kind === 'SLEEP') {
+      delete existing.actualSleepStartUtc;
+      delete existing.actualSleepEndUtc;
+      setSleepStartDrafts(prev => {
+        const copy = { ...prev };
+        delete copy[dayOffset];
+        return copy;
+      });
+      setSleepEndDrafts(prev => {
+        const copy = { ...prev };
+        delete copy[dayOffset];
+        return copy;
+      });
+    } else {
+      delete existing.actualMealStartUtc;
+      setMealStartDrafts(prev => {
+        const copy = { ...prev };
+        delete copy[dayOffset];
+        return copy;
+      });
+    }
+    const nextOverrides: ScheduleOverrides = { ...overrides };
+    if (!existing.actualSleepStartUtc && !existing.actualSleepEndUtc && !existing.actualMealStartUtc) {
+      delete nextOverrides[dayOffset];
+    } else {
+      nextOverrides[dayOffset] = existing;
+    }
+    setOverrides(nextOverrides);
+    setSchedule(generateJetLagSchedule(flight, prefs, nextOverrides));
+    persistCurrentTrip(flight, prefs, nextOverrides);
+  };
+
   const handleLoadTrip = (trip: SavedTrip) => {
-    setActiveTripId(trip.id);
-    setFlight(trip.flight);
-    setPrefs({
+    const restoredPrefs: UserPreferences = {
       ...trip.prefs,
       shortTripStayHome: Boolean(trip.prefs.shortTripStayHome),
-    });
+    };
+    const restoredOverrides: ScheduleOverrides = trip.overrides || {};
+    setActiveTripId(trip.id);
+    setFlight(trip.flight);
+    setPrefs(restoredPrefs);
+    setOverrides(restoredOverrides);
+    setSleepStartDrafts({});
+    setSleepEndDrafts({});
+    setMealStartDrafts({});
     setFlightNumberQuery(trip.flight.flightNumber || '');
     setLookupStatus('');
     setOriginInput(
@@ -538,7 +702,7 @@ export default function Home() {
         ? `${trip.flight.destinationCode} (${trip.flight.destinationTimezone})`
         : trip.flight.destinationTimezone
     );
-    setSchedule(generateJetLagSchedule(trip.flight, trip.prefs));
+    setSchedule(generateJetLagSchedule(trip.flight, restoredPrefs, restoredOverrides));
     setSelectedDayOffset(0);
     setHighlightedEventId(null);
     setActiveTab('TIMELINE');
@@ -548,10 +712,42 @@ export default function Home() {
     setSavedTrips(deleteTrip(id));
   };
 
+  // Full App Reset (wipes saved trips, settings, and overrides back to factory defaults)
+  const handleFullAppReset = () => {
+    clearAllSavedTrips();
+    const freshSettings = resetAppSettings();
+    const freshFlight = createDefaultFlight();
+
+    setSettings(freshSettings);
+    setSavedTrips([]);
+    setActiveTripId('default-trip');
+    setFlight(freshFlight);
+    setPrefs(DEFAULT_USER_PREFS);
+    setOverrides({});
+    setSleepStartDrafts({});
+    setSleepEndDrafts({});
+    setMealStartDrafts({});
+    setFlightNumberQuery('');
+    setLookupStatus('');
+    setOriginInput('JFK - New York (America/New_York)');
+    setDestInput('LHR - London (Europe/London)');
+    setRerouteInput('');
+    setDelayNotice('');
+    setSelectedDayOffset(0);
+    setIsTimelineExpanded(false);
+    setHighlightedEventId(null);
+    setExpandedEventIds({});
+    setDelayDrawerOpen(false);
+    setConfirmResetOpen(false);
+    setIsMenuOpen(false);
+    setSchedule(generateJetLagSchedule(freshFlight, DEFAULT_USER_PREFS, {}));
+    setActiveTab('PLANNER');
+  };
+
   const handleExportICS = () => {
-    if (schedule.length === 0) return;
+    if (visibleSchedule.length === 0) return;
     const tripLabel = `${flight.originCode || 'Origin'} to ${flight.destinationCode || 'Destination'}`;
-    const icsString = generateICS(schedule, tripLabel);
+    const icsString = generateICS(visibleSchedule, tripLabel);
     const blob = new Blob([icsString], { type: 'text/calendar;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -653,15 +849,31 @@ export default function Home() {
 
   const uniqueDayOffsets = useMemo(() => {
     const set = new Set<number>();
-    schedule.forEach(e => set.add(e.dayOffset));
+    visibleSchedule.forEach(e => set.add(e.dayOffset));
     return Array.from(set).sort((a, b) => a - b);
-  }, [schedule]);
+  }, [visibleSchedule]);
 
   const filteredSchedule = useMemo(() => {
-    if (selectedDayOffset === 'ALL') return schedule;
-    const dayItems = schedule.filter(e => e.dayOffset === selectedDayOffset);
-    return dayItems.length > 0 ? dayItems : schedule;
-  }, [schedule, selectedDayOffset]);
+    if (selectedDayOffset === 'ALL') return visibleSchedule;
+    const dayItems = visibleSchedule.filter(e => e.dayOffset === selectedDayOffset);
+    return dayItems.length > 0 ? dayItems : visibleSchedule;
+  }, [visibleSchedule, selectedDayOffset]);
+
+  const areAllVisibleExpanded =
+    filteredSchedule.length > 0 &&
+    filteredSchedule.every(ev => Boolean(expandedEventIds[ev.id]));
+
+  const handleToggleExpandAll = () => {
+    if (areAllVisibleExpanded) {
+      setExpandedEventIds({});
+    } else {
+      const next: Record<string, boolean> = { ...expandedEventIds };
+      filteredSchedule.forEach(ev => {
+        next[ev.id] = true;
+      });
+      setExpandedEventIds(next);
+    }
+  };
 
   const origShort =
     flight.originCode || flight.originTimezone.split('/').pop()?.replace(/_/g, ' ') || 'Origin';
@@ -670,16 +882,25 @@ export default function Home() {
     flight.destinationTimezone.split('/').pop()?.replace(/_/g, ' ') ||
     'Dest';
 
-  // Build 100%-fit, zero-scrollbar Swimlane model for single-day views
+  // Build 100%-fit, zero-scrollbar Swimlane model (Option B: Simple Mode shows Transit, Sleep/Nap, Light only)
   const swimlaneModel = useMemo(() => {
     if (selectedDayOffset === 'ALL' || filteredSchedule.length === 0) return null;
 
     const axisTz =
       selectedDayOffset < 0 ? flight.originTimezone : flight.destinationTimezone;
 
+    const activeLaneDefs = settings.showAdvancedOptions
+      ? SWIMLANE_DEFS
+      : SWIMLANE_DEFS.filter(d => d.key !== 'cues');
+
     try {
-      const minStartMs = Math.min(...filteredSchedule.map(e => e.startTime.getTime()));
-      const maxEndMs = Math.max(...filteredSchedule.map(e => e.endTime.getTime()));
+      const chartEvents = settings.showAdvancedOptions
+        ? filteredSchedule
+        : filteredSchedule.filter(ev => getEventLane(ev.type) !== 'cues');
+      if (chartEvents.length === 0) return null;
+
+      const minStartMs = Math.min(...chartEvents.map(e => e.startTime.getTime()));
+      const maxEndMs = Math.max(...chartEvents.map(e => e.endTime.getTime()));
 
       const padBefore = new Date(minStartMs - 45 * 60000);
       const startDateStr = formatInTimeZone(padBefore, axisTz, 'yyyy-MM-dd');
@@ -712,16 +933,15 @@ export default function Home() {
         ticks.push({ pct, timeLabel, dateLabel: showDate ? dateTag : undefined });
       }
 
-      // Expanded mode expands VERTICALLY to fit its spot without any horizontal scrollbar
       const pillH = isTimelineExpanded ? 44 : 26;
       const rowGap = 5;
       const padY = 6;
 
-      const sortedEvents = [...filteredSchedule].sort(
+      const sortedEvents = [...chartEvents].sort(
         (a, b) => a.startTime.getTime() - b.startTime.getTime()
       );
 
-      const lanes: SwimlaneLaneData[] = SWIMLANE_DEFS.map(def => {
+      const lanes: SwimlaneLaneData[] = activeLaneDefs.map(def => {
         const laneEvents = sortedEvents.filter(ev => getEventLane(ev.type) === def.key);
         const rowEnds: number[] = [];
         const segments: SwimlaneSegment[] = [];
@@ -753,7 +973,7 @@ export default function Home() {
               const hrs = (differenceInMinutes(ev.endTime, ev.startTime) / 60)
                 .toFixed(1)
                 .replace(/\.0$/, '');
-              shortLabel = `Sleep ${hrs}h`;
+              shortLabel = `${ev.isLoggedActual ? '✓ ' : ''}Sleep ${hrs}h`;
               break;
             }
             case 'NAP':
@@ -772,7 +992,7 @@ export default function Home() {
               shortLabel = 'Caffeine';
               break;
             case 'MEAL':
-              shortLabel = 'Meal';
+              shortLabel = ev.isLoggedActual ? '✓ Meal' : 'Meal';
               break;
           }
 
@@ -822,6 +1042,7 @@ export default function Home() {
   }, [
     filteredSchedule,
     selectedDayOffset,
+    settings.showAdvancedOptions,
     flight.originTimezone,
     flight.destinationTimezone,
     flight.flightNumber,
@@ -830,31 +1051,38 @@ export default function Home() {
     isTimelineExpanded,
   ]);
 
-  // Stacked per-day summary strips for "All Days" (zero horizontal scrollbar!)
+  // Stacked per-day summary strips for "All Days"
   const allDaysStrips = useMemo(() => {
-    if (selectedDayOffset !== 'ALL' || schedule.length === 0) return [];
+    if (selectedDayOffset !== 'ALL' || visibleSchedule.length === 0) return [];
     const barTypes = new Set<EventType>(['FLIGHT', 'SLEEP', 'NAP', 'SEEK_LIGHT', 'AVOID_LIGHT']);
     return uniqueDayOffsets.map(offset => {
-      const dayEvents = schedule.filter(e => e.dayOffset === offset && barTypes.has(e.type));
+      const dayEvents = visibleSchedule.filter(
+        e => e.dayOffset === offset && barTypes.has(e.type)
+      );
       const tz = offset < 0 ? flight.originTimezone : flight.destinationTimezone;
-      const blocks = dayEvents.map(ev => {
-        try {
-          const startH = Number(formatInTimeZone(ev.startTime, tz, 'H'));
-          const startM = Number(formatInTimeZone(ev.startTime, tz, 'm'));
-          const leftPct = ((startH * 60 + startM) / 1440) * 100;
-          const durMins = Math.max(45, Math.min(720, differenceInMinutes(ev.endTime, ev.startTime)));
-          const widthPct = Math.min(100 - leftPct, (durMins / 1440) * 100);
-          return {
-            id: ev.id,
-            type: ev.type,
-            title: ev.title,
-            leftPct,
-            widthPct: Math.max(3, widthPct),
-          };
-        } catch {
-          return null;
-        }
-      }).filter(Boolean) as {
+      const blocks = dayEvents
+        .map(ev => {
+          try {
+            const startH = Number(formatInTimeZone(ev.startTime, tz, 'H'));
+            const startM = Number(formatInTimeZone(ev.startTime, tz, 'm'));
+            const leftPct = ((startH * 60 + startM) / 1440) * 100;
+            const durMins = Math.max(
+              45,
+              Math.min(720, differenceInMinutes(ev.endTime, ev.startTime))
+            );
+            const widthPct = Math.min(100 - leftPct, (durMins / 1440) * 100);
+            return {
+              id: ev.id,
+              type: ev.type,
+              title: ev.title,
+              leftPct,
+              widthPct: Math.max(3, widthPct),
+            };
+          } catch {
+            return null;
+          }
+        })
+        .filter(Boolean) as {
         id: string;
         type: EventType;
         title: string;
@@ -867,11 +1095,17 @@ export default function Home() {
         blocks,
       };
     });
-  }, [selectedDayOffset, schedule, uniqueDayOffsets, flight.originTimezone, flight.destinationTimezone]);
+  }, [
+    selectedDayOffset,
+    visibleSchedule,
+    uniqueDayOffsets,
+    flight.originTimezone,
+    flight.destinationTimezone,
+  ]);
 
   const highlightedEvent = useMemo(
-    () => schedule.find(e => e.id === highlightedEventId) || null,
-    [schedule, highlightedEventId]
+    () => visibleSchedule.find(e => e.id === highlightedEventId) || null,
+    [visibleSchedule, highlightedEventId]
   );
 
   if (!mounted) return null;
@@ -891,7 +1125,7 @@ export default function Home() {
 
   return (
     <main className="main-container">
-      {/* Compact Header, Dual Clocks & Live "Right Now" Strip (Replaces Flight Deck Tab) */}
+      {/* Compact Header, Dual Clocks & Live "Right Now" Strip */}
       <header className="top-bar glass-card">
         <div className="brand-row">
           <div className="brand-left">
@@ -950,7 +1184,7 @@ export default function Home() {
           </div>
         </div>
 
-        {/* Simplified Live "Now / Up Next" Banner (Replaces separate Flight Deck tab) */}
+        {/* Simplified Live "Right Now / Up Next" Banner */}
         {activeBannerEvent && (
           <div className="now-banner-strip">
             <button
@@ -1053,7 +1287,7 @@ export default function Home() {
         </button>
       </nav>
 
-      {/* VIEW 1: PLAN TRIP (SIMPLE MODE BY DEFAULT; DEMO ROUTES & ADVANCED OPTIONS IN SETTINGS) */}
+      {/* VIEW 1: PLAN TRIP */}
       {activeTab === 'PLANNER' && (
         <div className="planner-stack">
           {savedTrips.length > 0 && (
@@ -1102,7 +1336,6 @@ export default function Home() {
           <section className="form-section glass-card">
             <h2>Plan a Flight</h2>
 
-            {/* Optional Flight Number Auto-Fill */}
             <div className="input-group">
               <label htmlFor="flight-num-input">Flight Number (Optional)</label>
               <div className="lookup-bar">
@@ -1133,7 +1366,6 @@ export default function Home() {
                 )}
               </div>
 
-              {/* Sample Routes only displayed when Demo Mode is enabled in Settings */}
               {settings.demoMode && (
                 <>
                   <p className="preset-caption">
@@ -1230,7 +1462,6 @@ export default function Home() {
                 ))}
               </datalist>
 
-              {/* Advanced Options hidden by default (Simple Mode); toggled in Settings */}
               {settings.showAdvancedOptions ? (
                 <div className="advanced-options-card">
                   <div className="advanced-header">
@@ -1335,14 +1566,14 @@ export default function Home() {
               ) : (
                 <div className="simple-mode-hint">
                   <span>
-                    Simple Mode: using balanced circadian defaults (23:00–07:00, Pre-Shift).
+                    Simple Mode: core sleep, light &amp; meal cues only (23:00–07:00, Pre-Shift).
                   </span>
                   <button
                     type="button"
                     className="text-link-btn"
                     onClick={() => setIsMenuOpen(true)}
                   >
-                    Customize in Menu
+                    Advanced Options in Menu
                   </button>
                 </div>
               )}
@@ -1355,7 +1586,7 @@ export default function Home() {
         </div>
       )}
 
-      {/* VIEW 2: SCHEDULE (NO-SCROLLBAR 100%-FIT TIMELINE + FOOTNOTE AGENDA + DELAY TOOLS) */}
+      {/* VIEW 2: SCHEDULE */}
       {activeTab === 'TIMELINE' && (
         <section className="timeline-section">
           <div className="timeline-header glass-card">
@@ -1363,7 +1594,8 @@ export default function Home() {
               <div>
                 <h2>Circadian Schedule</h2>
                 <p className="muted-sm">
-                  {origShort} → {destShort} · Tap any bar or row to inspect details
+                  {origShort} → {destShort}
+                  {!settings.showAdvancedOptions ? ' · Simple Mode' : ' · Advanced Mode'}
                 </p>
               </div>
               <button
@@ -1408,11 +1640,11 @@ export default function Home() {
                   setHighlightedEventId(null);
                 }}
               >
-                All Days ({schedule.length})
+                All Days ({visibleSchedule.length})
               </button>
             </div>
 
-            {/* Single-Day 100%-Fit Visual Timeline (Zero Horizontal Scrollbar!) */}
+            {/* Single-Day 100%-Fit Visual Timeline (Simple Mode hides Cues lane per Option B) */}
             {swimlaneModel && (
               <div className="visual-band-container" aria-label="Circadian Visual Timeline">
                 <div className="swimlane-header-bar">
@@ -1530,7 +1762,6 @@ export default function Home() {
                   </div>
                 </div>
 
-                {/* Selected Pill Inline Readout */}
                 {highlightedEvent && (
                   <div className="selected-pill-bar">
                     <strong>{highlightedEvent.title}</strong>
@@ -1563,20 +1794,22 @@ export default function Home() {
                   <span>
                     <i className="legend-dot avoid_light" /> Avoid Light
                   </span>
-                  <span>
-                    <i className="legend-dot cues" /> Meals / Caffeine / Melatonin
-                  </span>
+                  {settings.showAdvancedOptions && (
+                    <span>
+                      <i className="legend-dot cues" /> Meals / Caffeine / Melatonin
+                    </span>
+                  )}
                 </div>
               </div>
             )}
 
-            {/* All Days Stacked 24h Strips (No Horizontal Scrollbar!) */}
+            {/* All Days Stacked 24h Strips */}
             {selectedDayOffset === 'ALL' && allDaysStrips.length > 0 && (
               <div className="visual-band-container" aria-label="Multi-Day Shift Progression">
                 <div className="swimlane-header-bar">
                   <div className="swimlane-title-meta">
                     <strong>Multi-Day Shift Progression</strong>
-                    <span>Tap any day row to zoom into its full 4-lane view</span>
+                    <span>Tap any day row to view its daily timeline</span>
                   </div>
                 </div>
                 <div className="all-days-strips">
@@ -1612,12 +1845,28 @@ export default function Home() {
             )}
           </div>
 
-          {/* Tap-to-Expand Agenda List with Clickable Scientific Footnotes */}
+          {/* Agenda List with Bulk Expand/Collapse Tooltips & Live Sleep/Meal Logging */}
           <div className="agenda-card glass-card" role="region" aria-label="Circadian Orders">
+            <div className="agenda-toolbar">
+              <span className="agenda-count-label">
+                {filteredSchedule.length} Circadian Orders
+              </span>
+              <button
+                type="button"
+                className="btn-secondary agenda-expand-btn"
+                onClick={handleToggleExpandAll}
+              >
+                <ChevronsUpDown size={14} aria-hidden="true" />
+                <span>{areAllVisibleExpanded ? 'Collapse All' : 'Expand All'}</span>
+              </button>
+            </div>
+
             {filteredSchedule.map(event => {
               let startTimeShort = '';
               let endTimeShort = '';
               let dateBadge = '';
+              let defaultStartLocal = '';
+              let defaultEndLocal = '';
               try {
                 startTimeShort = formatInTimeZone(event.startTime, event.displayTimezone, 'h:mm a');
                 endTimeShort = formatInTimeZone(
@@ -1626,11 +1875,25 @@ export default function Home() {
                   'h:mm a zzz'
                 );
                 dateBadge = formatInTimeZone(event.startTime, event.displayTimezone, 'EEE, MMM d');
+                defaultStartLocal = formatInTimeZone(
+                  event.startTime,
+                  event.displayTimezone,
+                  "yyyy-MM-dd'T'HH:mm"
+                );
+                defaultEndLocal = formatInTimeZone(
+                  event.endTime,
+                  event.displayTimezone,
+                  "yyyy-MM-dd'T'HH:mm"
+                );
               } catch {
                 startTimeShort = format(event.startTime, 'h:mm a');
                 endTimeShort = format(event.endTime, 'h:mm a');
                 dateBadge = format(event.startTime, 'EEE, MMM d');
               }
+
+              const sleepStartVal = sleepStartDrafts[event.dayOffset] ?? defaultStartLocal;
+              const sleepEndVal = sleepEndDrafts[event.dayOffset] ?? defaultEndLocal;
+              const mealStartVal = mealStartDrafts[event.dayOffset] ?? defaultStartLocal;
 
               return (
                 <details
@@ -1656,6 +1919,9 @@ export default function Home() {
                           {startTimeShort} – {endTimeShort}
                         </span>
                         <span className="agenda-date-chip">
+                          {event.isLoggedActual && (
+                            <span className="logged-pill">Logged</span>
+                          )}
                           {selectedDayOffset === 'ALL'
                             ? `${
                                 event.dayOffset === 0
@@ -1695,12 +1961,137 @@ export default function Home() {
                       )}
                     </div>
                   </div>
+
+                  {/* Live Sleep & Meal Actual-Time Logging (Revealed in Advanced Mode) */}
+                  {settings.showAdvancedOptions && event.type === 'SLEEP' && (
+                    <div className="actual-log-panel">
+                      <div className="actual-log-header">
+                        <strong>Log Actual Sleep / Wake</strong>
+                        <div className="actual-log-quick-btns">
+                          <button
+                            type="button"
+                            className="btn-secondary mini-action-btn"
+                            onClick={() => handleWokeUpNow(event)}
+                          >
+                            Woke Up Now
+                          </button>
+                          {event.isLoggedActual && (
+                            <button
+                              type="button"
+                              className="btn-secondary btn-subtle mini-action-btn"
+                              onClick={() => handleClearEventOverride(event.dayOffset, 'SLEEP')}
+                            >
+                              Reset
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="actual-log-inputs">
+                        <label>
+                          <span>Fell Asleep</span>
+                          <input
+                            type="datetime-local"
+                            value={sleepStartVal}
+                            onChange={e =>
+                              setSleepStartDrafts(prev => ({
+                                ...prev,
+                                [event.dayOffset]: e.target.value,
+                              }))
+                            }
+                          />
+                        </label>
+                        <label>
+                          <span>Woke Up</span>
+                          <input
+                            type="datetime-local"
+                            value={sleepEndVal}
+                            onChange={e =>
+                              setSleepEndDrafts(prev => ({
+                                ...prev,
+                                [event.dayOffset]: e.target.value,
+                              }))
+                            }
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          className="btn-secondary mini-action-btn"
+                          onClick={() =>
+                            handleApplySleepOverride(
+                              event.dayOffset,
+                              event.displayTimezone,
+                              sleepStartVal,
+                              sleepEndVal
+                            )
+                          }
+                        >
+                          Recalculate
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {settings.showAdvancedOptions && event.type === 'MEAL' && (
+                    <div className="actual-log-panel">
+                      <div className="actual-log-header">
+                        <strong>Log Actual Meal Time</strong>
+                        <div className="actual-log-quick-btns">
+                          <button
+                            type="button"
+                            className="btn-secondary mini-action-btn"
+                            onClick={() => handleAteNow(event)}
+                          >
+                            Ate Now
+                          </button>
+                          {event.isLoggedActual && (
+                            <button
+                              type="button"
+                              className="btn-secondary btn-subtle mini-action-btn"
+                              onClick={() => handleClearEventOverride(event.dayOffset, 'MEAL')}
+                            >
+                              Reset
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="actual-log-inputs single">
+                        <label>
+                          <span>Meal Start</span>
+                          <input
+                            type="datetime-local"
+                            value={mealStartVal}
+                            onChange={e =>
+                              setMealStartDrafts(prev => ({
+                                ...prev,
+                                [event.dayOffset]: e.target.value,
+                              }))
+                            }
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          className="btn-secondary mini-action-btn"
+                          onClick={() =>
+                            handleApplyMealOverride(
+                              event.dayOffset,
+                              event.displayTimezone,
+                              mealStartVal
+                            )
+                          }
+                        >
+                          Update Meal
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </details>
               );
             })}
           </div>
 
-          {/* Collapsible Offline Delay / Re-Route Shifter (Moved from retired Flight Deck tab) */}
+          {/* Collapsible Offline Delay / Re-Route Shifter */}
           <details
             id="delay-shifter-card"
             className="glass-card disclosure-card schedule-tool-card"
@@ -1761,43 +2152,45 @@ export default function Home() {
             </div>
           </details>
 
-          {/* Collapsible In-Flight Hydration & Adaptation Tips */}
-          <details className="glass-card disclosure-card schedule-tool-card">
-            <summary className="disclosure-summary">
-              <div className="summary-left">
-                <Droplets size={18} aria-hidden="true" className="info-icon" />
-                <div>
-                  <strong>In-Flight Hydration &amp; Adaptation Tips</strong>
-                  <span className="summary-sub">
-                    {prefs.shortTripStayHome
-                      ? 'Short-trip home-anchor mode'
-                      : `${prefs.speed.toLowerCase()} pace (${Math.abs(phaseSummary.shiftHours)}h shift)`}
-                  </span>
+          {/* Adaptation Tips (Hidden in Simple Mode; shown when Advanced Options is ON) */}
+          {settings.showAdvancedOptions && (
+            <details className="glass-card disclosure-card schedule-tool-card">
+              <summary className="disclosure-summary">
+                <div className="summary-left">
+                  <Droplets size={18} aria-hidden="true" className="info-icon" />
+                  <div>
+                    <strong>In-Flight Hydration &amp; Adaptation Tips</strong>
+                    <span className="summary-sub">
+                      {prefs.shortTripStayHome
+                        ? 'Short-trip home-anchor mode'
+                        : `${prefs.speed.toLowerCase()} pace (${Math.abs(phaseSummary.shiftHours)}h shift)`}
+                    </span>
+                  </div>
                 </div>
+                <ChevronRight size={18} aria-hidden="true" className="disclosure-chevron" />
+              </summary>
+              <div className="disclosure-body">
+                <ul className="tips-list">
+                  <li>
+                    <strong>Mental Clock:</strong> Switch your watch to{' '}
+                    {prefs.shortTripStayHome ? origShort : destShort} time upon boarding.
+                  </li>
+                  <li>
+                    <strong>Hydration &amp; Alcohol:</strong> Drink ~250ml water per hour in flight;
+                    avoid alcohol, which fragments REM sleep.
+                  </li>
+                  <li>
+                    <strong>Caffeine Cutoff:</strong> Stop all caffeine at least 7 hours before your
+                    target sleep window.
+                  </li>
+                </ul>
               </div>
-              <ChevronRight size={18} aria-hidden="true" className="disclosure-chevron" />
-            </summary>
-            <div className="disclosure-body">
-              <ul className="tips-list">
-                <li>
-                  <strong>Mental Clock:</strong> Switch your watch to{' '}
-                  {prefs.shortTripStayHome ? origShort : destShort} time upon boarding.
-                </li>
-                <li>
-                  <strong>Hydration &amp; Alcohol:</strong> Drink ~250ml water per hour in flight;
-                  avoid alcohol, which fragments REM sleep.
-                </li>
-                <li>
-                  <strong>Caffeine Cutoff:</strong> Stop all caffeine at least 7 hours before your
-                  target sleep window.
-                </li>
-              </ul>
-            </div>
-          </details>
+            </details>
+          )}
         </section>
       )}
 
-      {/* UNIFIED SETTINGS, CALENDAR EXPORT, RESEARCH & ABOUT DRAWER (<dialog>) */}
+      {/* UNIFIED SETTINGS, CALENDAR EXPORT, RESEARCH, ABOUT & RESET DRAWER (<dialog>) */}
       <dialog
         ref={menuDialogRef}
         className="settings-dialog"
@@ -1864,13 +2257,13 @@ export default function Home() {
 
             {/* 2. Planning Complexity & Demo Mode */}
             <section className="settings-group">
-              <h3>Planning Controls</h3>
+              <h3>Planning &amp; Schedule Detail</h3>
               <label className="settings-toggle-row">
                 <div>
                   <strong>Show Advanced Options</strong>
                   <span>
-                    Reveal custom sleep hours, adaptation pace, short-trip mode, and supplement
-                    toggles in Plan Trip.
+                    Enables Melatonin &amp; Caffeine cues, live Sleep/Meal logging, Adaptation Tips,
+                    and custom sleep/pace controls.
                   </span>
                 </div>
                 <input
@@ -1897,9 +2290,9 @@ export default function Home() {
             <section className="settings-group">
               <h3>Calendar Sync (.ics)</h3>
               <p className="settings-explain">
-                Downloads a standard <code>.ics</code> calendar file containing every sleep, light,
-                meal, caffeine, and melatonin block with 15-minute reminders. Open it to import into
-                Apple Calendar, Google Calendar, or Outlook.
+                Downloads a standard <code>.ics</code> file with 15-minute reminders. On iPhone,
+                iPad, or Mac, opening it launches Apple Calendar&rsquo;s native{' '}
+                <em>Add All Events</em> sheet in two taps.
               </p>
               <button
                 type="button"
@@ -1909,6 +2302,15 @@ export default function Home() {
                 <Download size={16} aria-hidden="true" />
                 <span>Download Calendar File (.ics)</span>
               </button>
+              <a
+                href="https://calendar.google.com/calendar/r/settings/export"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="citation-link calendar-helper-link"
+              >
+                <span>Open Google Calendar .ics Import Page</span>
+                <ExternalLink size={12} aria-hidden="true" />
+              </a>
             </section>
 
             {/* 4. Mobile Home Screen Install */}
@@ -1944,7 +2346,7 @@ export default function Home() {
               )}
             </section>
 
-            {/* 5. Science & Research Citations (Linked from Clickable Footnotes) */}
+            {/* 5. Science & Research Citations */}
             <details
               className="settings-accordion"
               open={researchSectionOpen}
@@ -2012,6 +2414,43 @@ export default function Home() {
                 </p>
               </div>
             </details>
+
+            {/* 7. Full App Reset */}
+            <section className="settings-group reset-section">
+              <h3>Reset Application</h3>
+              {!confirmResetOpen ? (
+                <button
+                  type="button"
+                  className="btn-secondary danger-outline-btn full-width-btn"
+                  onClick={() => setConfirmResetOpen(true)}
+                >
+                  <RotateCcw size={15} aria-hidden="true" />
+                  <span>Reset App &amp; Clear Saved Data</span>
+                </button>
+              ) : (
+                <div className="danger-confirm-box">
+                  <p>
+                    Clear all saved trips, logged sleep/meals, and custom settings on this device?
+                  </p>
+                  <div className="danger-confirm-actions">
+                    <button
+                      type="button"
+                      className="btn-danger"
+                      onClick={handleFullAppReset}
+                    >
+                      Confirm Reset
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => setConfirmResetOpen(false)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+            </section>
           </div>
         </div>
       </dialog>

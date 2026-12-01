@@ -208,4 +208,39 @@ describe('Multi-Pillar Circadian Algorithm & Delay Engine', () => {
       expect(ev.citationIds.every(id => id >= 1 && id <= 4)).toBe(true);
     }
   });
+
+  it('12. recalculates downstream cues and bridges subsequent days when actual sleep or meal times are logged', () => {
+    const baseline = generateJetLagSchedule(baseFlight, basePrefs);
+    const baseDay0Sleep = baseline.find(e => e.dayOffset === 0 && e.type === 'SLEEP')!;
+    const baseDay1Sleep = baseline.find(e => e.dayOffset === 1 && e.type === 'SLEEP')!;
+
+    // Log waking up 2 hours later than planned on Flight Day (day 0) + eating meal 30m after wake
+    const lateWakeUtc = new Date(baseDay0Sleep.endTime.getTime() + 120 * 60000);
+    const customMealUtc = new Date(lateWakeUtc.getTime() + 45 * 60000);
+
+    const recalculated = generateJetLagSchedule(baseFlight, basePrefs, {
+      0: {
+        actualSleepStartUtc: baseDay0Sleep.startTime.toISOString(),
+        actualSleepEndUtc: lateWakeUtc.toISOString(),
+        actualMealStartUtc: customMealUtc.toISOString(),
+      },
+    });
+
+    const newDay0Sleep = recalculated.find(e => e.dayOffset === 0 && e.type === 'SLEEP')!;
+    const newDay0Light = recalculated.find(e => e.dayOffset === 0 && e.type === 'SEEK_LIGHT')!;
+    const newDay0Meal = recalculated.find(e => e.dayOffset === 0 && e.type === 'MEAL')!;
+    const newDay0Caffeine = recalculated.find(e => e.dayOffset === 0 && e.type === 'CAFFEINE')!;
+    const newDay1Sleep = recalculated.find(e => e.dayOffset === 1 && e.type === 'SLEEP')!;
+
+    expect(newDay0Sleep.endTime.toISOString()).toBe(lateWakeUtc.toISOString());
+    expect(newDay0Sleep.isLoggedActual).toBe(true);
+    // Same-day morning light shifts immediately to actual wake time
+    expect(newDay0Light.startTime.toISOString()).toBe(lateWakeUtc.toISOString());
+    // Logged meal uses exact timestamp and pushes caffeine clear so they do not overlap
+    expect(newDay0Meal.startTime.toISOString()).toBe(customMealUtc.toISOString());
+    expect(newDay0Meal.isLoggedActual).toBe(true);
+    expect(newDay0Caffeine.startTime.getTime()).toBeGreaterThanOrEqual(newDay0Meal.endTime.getTime());
+    // Day +1 target sleep shifts later to bridge from the late wake instead of jumping harshly
+    expect(newDay1Sleep.startTime.getTime()).toBeGreaterThan(baseDay1Sleep.startTime.getTime());
+  });
 });

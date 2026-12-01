@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [3.1.0] — 2026-11-30
+
+### Added
+- **Full App Reset (`Menu → Reset Application`)**: Two-step confirmation to clear saved offline trips, logged sleep/meals, and custom settings back to factory defaults.
+- **Bulk Tooltip Toggle (`Expand All` / `Collapse All`)**: One-tap header control on `2. Schedule` to expand or collapse all scientific explanations and footnotes at once.
+- **Live Actual Sleep & Meal Logging (Advanced Mode)**: Inline **Woke Up Now** / **Ate Now** and timestamp override controls on `SLEEP` and `MEAL` cards that dynamically recalculate downstream light, meal, caffeine, nap, and subsequent-day sleep targets 100% offline.
+- Direct Google Calendar `.ics` import helper link in the Menu alongside native Apple Calendar `.ics` support (with client-side Google Calendar OAuth noted on the roadmap).
+
+### Changed
+- **Cleaner Simple Mode on `2. Schedule`**: When **Show Advanced Options** is OFF, hides `MELATONIN` and `CAFFEINE` reminders, hides the `Cues` swimlane from the Visual Timeline (showing only `Transit`, `Sleep / Nap`, and `Light`), and hides **In-Flight Hydration & Adaptation Tips**.
+- Bumped Service Worker cache name in `public/sw.js` to `chrono-healer-pwa-v3.1`.
+
+---
+
 ## [3.0.0] — 2026-11-30
 
 ### Added

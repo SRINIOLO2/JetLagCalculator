@@ -162,4 +162,50 @@ describe('Multi-Pillar Circadian Algorithm & Delay Engine', () => {
       }
     }
   });
+
+  it('9. applies antidromic westward phase delay for extreme +9h to +12h eastward shifts', () => {
+    // New York (UTC-5 in Nov) to New Delhi (UTC+5.5): +10.5h Eastward -> Antidromic -13.5h WEST delay
+    const shift = calculateShortestPhaseShift(
+      'America/New_York',
+      'Asia/Kolkata',
+      new Date('2026-11-15T12:00:00Z')
+    );
+    expect(shift.direction).toBe('WEST');
+    expect(shift.shiftHours).toBe(-13.5);
+    expect(shift.antidromic).toBe(true);
+
+    const indiaFlight: FlightDetails = {
+      flightNumber: 'AI102',
+      originCode: 'JFK',
+      destinationCode: 'DEL',
+      departureTimeLocal: '2026-11-15T12:00',
+      arrivalTimeLocal: '2026-11-16T12:30',
+      originTimezone: 'America/New_York',
+      destinationTimezone: 'Asia/Kolkata',
+    };
+    const events = generateJetLagSchedule(indiaFlight, basePrefs);
+    const seekEvent = events.find(e => e.type === 'SEEK_LIGHT');
+    expect(seekEvent?.title).toContain('Evening');
+  });
+
+  it('10. anchors schedule to home timezone when shortTripStayHome is enabled', () => {
+    const shortTripEvents = generateJetLagSchedule(baseFlight, {
+      ...basePrefs,
+      shortTripStayHome: true,
+    });
+    // No pre-flight shifting needed when staying on home clock
+    expect(shortTripEvents.some(e => e.dayOffset < 0)).toBe(false);
+    const sleepEvent = shortTripEvents.find(e => e.type === 'SLEEP');
+    expect(sleepEvent?.title).toContain('Home-Anchored');
+  });
+
+  it('11. attaches valid research citation IDs to every generated circadian event', () => {
+    const events = generateJetLagSchedule(baseFlight, basePrefs);
+    expect(events.length).toBeGreaterThan(0);
+    for (const ev of events) {
+      expect(Array.isArray(ev.citationIds)).toBe(true);
+      expect(ev.citationIds.length).toBeGreaterThan(0);
+      expect(ev.citationIds.every(id => id >= 1 && id <= 4)).toBe(true);
+    }
+  });
 });

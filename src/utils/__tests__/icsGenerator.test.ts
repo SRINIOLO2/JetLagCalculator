@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { generateICS } from '../icsGenerator';
 import { loadSavedTrips, saveTrip, deleteTrip, SavedTrip } from '../tripStorage';
+import { loadAppSettings, saveAppSettings, DEFAULT_APP_SETTINGS } from '../settingsStorage';
 import { JetLagEvent } from '../jetLagAlgorithm';
 
 describe('ICS Generator & Offline Trip Storage', () => {
@@ -103,6 +104,26 @@ describe('ICS Generator & Offline Trip Storage', () => {
       // Delete trip
       const afterDelete = deleteTrip('trip-1');
       expect(afterDelete).toHaveLength(0);
+    });
+
+    it('loads default app settings (Demo/Advanced/AutoTheme OFF) and persists updates', () => {
+      const defaults = loadAppSettings();
+      expect(defaults).toEqual(DEFAULT_APP_SETTINGS);
+      expect(defaults.demoMode).toBe(false);
+      expect(defaults.showAdvancedOptions).toBe(false);
+      expect(defaults.autoCircadianTheme).toBe(false);
+      expect(defaults.themeMode).toBe('system');
+
+      saveAppSettings({
+        ...defaults,
+        demoMode: true,
+        themeMode: 'light',
+        autoCircadianTheme: true,
+      });
+      const reloaded = loadAppSettings();
+      expect(reloaded.demoMode).toBe(true);
+      expect(reloaded.themeMode).toBe('light');
+      expect(reloaded.autoCircadianTheme).toBe(true);
     });
   });
 });

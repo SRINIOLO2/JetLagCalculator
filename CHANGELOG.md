@@ -1,0 +1,90 @@
+# Changelog
+
+All notable changes to **Chrono Healer** are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and adheres to [Semantic Versioning](https://semver.org/).
+
+---
+
+## [3.0.0] — 2026-11-30
+
+### Added
+- **Unified Settings & Info Drawer (`Menu` `<dialog>`)**:
+  - **Demo Mode** toggle (OFF by default) to show or hide built-in sample routes in `1. Plan Trip`.
+  - **Show Advanced Options** toggle (OFF by default — Simple Mode upfront) for sleep hours, adaptation pace, short-trip mode, and supplements.
+  - **Appearance** switcher (`Browser / System`, `Light`, `Dark`) plus an opt-in **Auto-Adjust for Light / Dark Exposure** toggle (OFF by default) that shifts the UI to Light during `SEEK_LIGHT` and Dark during `AVOID_LIGHT` / `SLEEP` / `NAP`.
+  - Consolidated **Calendar Sync (`.ics`)** download with plain-English explanation, **Home Screen Install** helper (native `beforeinstallprompt` + iOS Safari guidance), **Science & Research References (`[1]`–`[4]`)** linked from clickable footnotes in schedule tooltips, and **Version / MIT License / Attributions**.
+- **Research-Backed Circadian Engine Upgrades (`src/utils/jetLagAlgorithm.ts`)**:
+  - Explicit $T_{\min}$ ($T_{\text{wake}} - 2.5\text{h}$) & $\text{DLMO}$ ($T_{\text{bed}} - 2.0\text{h}$) phase marker estimates and asymmetric Eastward vs. Westward shift rates ($\tau \approx 24.2\text{h}$).
+  - **Antidromic Re-entrainment** recommending a faster Westward delay for extreme `+9h..+12h` Eastward crossings.
+  - Optional **Short-Trip ($\le 3$ Days) Home-Anchor** toggle in Advanced Options.
+  - AASM 7-hour caffeine cutoff, 25-minute recovery nap ($\ge 6\text{h}$ before target bedtime), and `citationIds` attached to every event.
+- **GitHub Actions CI (`.github/workflows/ci.yml`)** running `npm test`, `npm run lint`, and `npm run build` on pushes & PRs, plus gating `deploy.yml` on `npm test`.
+
+### Changed
+- Streamlined navigation from 3 tabs to **2 tabs (`1. Plan Trip`, `2. Schedule`) + a live "Right Now / Up Next" top banner** (retiring the duplicate `3. Flight Deck` tab while keeping offline delay shifting one tap away).
+- Redesigned the **Visual Timeline** to fit **100% of container width with zero horizontal scrollbar** (vertical expansion in **Expand View** and stacked day-by-day strips in `All Days`).
+- Bumped Service Worker cache name in `public/sw.js` to `chrono-healer-pwa-v3.0`.
+
+---
+
+## [2.3.0] — 2026-11-21
+
+### Added
+- **4-Lane Expandable Swimlane Timeline** in `2. Schedule` (`Transit`, `Sleep / Nap`, `Light Control`, `Meals & Cues`) aligned to a continuous chronological axis across overnight flights.
+- **Expand Timeline / Compact Fit** zoom toggle (`54px/hr` single-day zoom, `28px/hr` multi-day zoom) with hourly/multi-hour gridlines, fixed lane gutter, and tap-to-focus linking directly to expanded agenda rows.
+- **Clear** button on flight number lookup and explicit `timesEstimated` tracking in `flightLookup.ts` when live callsign lookups return airport pairs without ticket schedules.
+- Algorithm non-overlap regression test (`#8`) in `src/utils/__tests__/jetLagAlgorithm.test.ts`.
+- Repository documentation suite: `docs/jet_lag_science_app_algorithm.md`, `docs/jet_lag_agent_knowledge_base.json`, `CHANGELOG.md`, `CONTRIBUTING.md`, and complete scientific/OSS attributions in `README.md`.
+
+### Changed
+- Reordered primary tabs left-to-right to match trip workflow: **`1. Plan Trip`** → **`2. Schedule`** → **`3. Flight Deck`**.
+- Promoted **Your Saved Trips** to the top of `1. Plan Trip` and labeled quick-fill chips explicitly as **Built-in Sample Routes (Offline demo examples)**.
+- De-overlapped circadian windows in `src/utils/jetLagAlgorithm.ts`: moved Eastward `AVOID_LIGHT` to pre-sleep evening wind-down (`-90m` before sleep onset), staggered `MEAL` (`+15m..+60m`) before `CAFFEINE` (`+60m..+180m`), and guarded recovery `NAP` placement clear of boarding/landing buffers.
+- Bumped Service Worker cache name in `public/sw.js` to `chrono-healer-pwa-v2.3`.
+
+---
+
+## [2.2.0] — 2026-11-13
+
+### Added
+- 24-hour color-coded circadian bar overview on single-day Schedule views.
+- Progressive disclosure via native `<details>` accordions for **Customize Sleep, Pace & Supplements**, **Flight Delayed or Re-routed?**, **In-Flight Hydration & Adaptation Tips**, and tap-to-expand scientific rationale inside schedule rows.
+- Dedicated `<div className="event-icon-badge">` icon wrappers to prevent WebKit replaced-element SVG scaling bugs.
+
+### Changed
+- Removed `position: sticky` collisions on `.mode-tabs` so scrolling glass cards never overlap navigation controls on iPad Safari.
+- Focused `2. Schedule` default to **Flight Day (`dayOffset = 0`)** instead of dumping all days at once.
+- Switched Service Worker HTML navigation strategy in `public/sw.js` to **Network-First with Cache Fallback** (`chrono-healer-pwa-v2.2`) so iPad PWAs receive deployed updates immediately when online.
+
+---
+
+## [2.1.0] — 2026-11-12
+
+### Added
+- Responsive CSS container queries (`@container`), fluid `clamp()` typography, safe-area inset padding, and `44×44px` minimum touch targets on coarse-pointer devices (`pointer: coarse`).
+
+---
+
+## [2.0.0] — 2026-11-11
+
+### Added
+- Complete mobile-first offline PWA rebuild with Service Worker caching (`public/sw.js`) and PWA manifest (`public/manifest.json`).
+- Embedded offline global database of 100+ IATA airports (`src/data/airports.ts`) and flight lookup with `2.5s` timeout + offline presets (`src/utils/flightLookup.ts`).
+- Multi-pillar circadian engine (`src/utils/jetLagAlgorithm.ts`) with International Date Line shortest-path calculation (`[-12h, +12h]`), Eastward/Westward PRC cues, adaptation pace (`SLOW`, `AVERAGE`, `FAST`), `PRE_FLIGHT` vs. `ARRIVAL_ONLY` strategies, Melatonin, Caffeine, Anchor Meals, Strategic Naps, and `applyFlightDelay`.
+- RFC 5545 `.ics` export with 15-minute `VALARM` reminders (`src/utils/icsGenerator.ts`) and offline `localStorage` trip CRUD (`src/utils/tripStorage.ts`).
+- Vitest automated test runner (`vitest.config.ts`) and `AGENTS.md`.
+
+---
+
+## [1.1.0] — 2026-03-19
+
+### Added
+- Renamed project to **Chrono Healer**, added native `<datalist>` for IANA timezones, explicit UTC offsets, sleep duration summaries, dynamic GitHub Pages `basePath` configuration, and DST handling verification.
+
+---
+
+## [1.0.0] — 2026-03-19
+
+### Added
+- Initial Next.js Jet Lag Calculator proof-of-concept with Eastward/Westward phase shifting and `.ics` export.

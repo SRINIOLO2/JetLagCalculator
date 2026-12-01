@@ -32,6 +32,7 @@ export interface JetLagEvent {
   explanation: string;
   dayOffset: number;
   displayTimezone: string;
+  citationIds?: number[];
 }
 
 export interface FlightDetails {
@@ -51,12 +52,14 @@ export interface UserPreferences {
   speed: AdaptationSpeed;
   useMelatonin: boolean;
   useCaffeine: boolean;
+  shortTripStayHome?: boolean;
 }
 
-const SPEED_RATES: Record<AdaptationSpeed, number> = {
-  SLOW: 1.0,
-  AVERAGE: 1.5,
-  FAST: 2.0,
+// Asymmetric natural shift rates reflecting τ ≈ 24.2h (delaying westward is faster than advancing eastward)
+const ASYMMETRIC_RATES: Record<AdaptationSpeed, { east: number; west: number }> = {
+  SLOW: { east: 1.0, west: 1.25 },
+  AVERAGE: { east: 1.35, west: 1.75 },
+  FAST: { east: 1.75, west: 2.0 },
 };
 
 function getOffsetHours(date: Date, tz: string): number {
@@ -64,15 +67,16 @@ function getOffsetHours(date: Date, tz: string): number {
 }
 
 /**
- * Calculates the shortest circadian phase shift between two timezones (-12h to +12h).
- * Positive = Eastward (phase advance: sleep/wake earlier).
- * Negative = Westward (phase delay: sleep/wake later).
+ * Calculates the biologically optimal circadian phase shift between two timezones.
+ * - Normalizes raw delta across the International Date Line into [-12h, +12h].
+ * - Applies Antidromic Re-entrainment for extreme +9h..+12h Eastward shifts,
+ *   recommending a faster Westward phase delay (-(24 - diff)) instead of a taxing advance.
  */
 export function calculateShortestPhaseShift(
   originTz: string,
   destTz: string,
   refDate: Date
-): { shiftHours: number; direction: 'EAST' | 'WEST' | 'NONE' } {
+): { shiftHours: number; direction: 'EAST' | 'WEST' | 'NONE'; antidromic?: boolean } {
   const originOffset = getOffsetHours(refDate, originTz);
   const destOffset = getOffsetHours(refDate, destTz);
   let diff = destOffset - originOffset;
@@ -82,11 +86,22 @@ export function calculateShortestPhaseShift(
   while (diff < -12) diff += 24;
 
   if (Math.abs(diff) < 0.25) {
-    return { shiftHours: 0, direction: 'NONE' };
+    return { shiftHours: 0, direction: 'NONE', antidromic: false };
   }
+
+  // Antidromic Re-entrainment: +9h to +12h Eastward is biologically faster as a Westward delay
+  if (diff >= 9 && diff <= 12) {
+    return {
+      shiftHours: -(24 - diff),
+      direction: 'WEST',
+      antidromic: true,
+    };
+  }
+
   return {
     shiftHours: diff,
     direction: diff > 0 ? 'EAST' : 'WEST',
+    antidromic: false,
   };
 }
 
@@ -123,20 +138,32 @@ export function generateJetLagSchedule(
   const depUtc = fromZonedTime(flight.departureTimeLocal, flight.originTimezone);
   const arrUtc = fromZonedTime(flight.arrivalTimeLocal, flight.destinationTimezone);
 
-  const { shiftHours, direction } = calculateShortestPhaseShift(
+  const { shiftHours, direction, antidromic } = calculateShortestPhaseShift(
     flight.originTimezone,
     flight.destinationTimezone,
     depUtc
   );
 
   const absShift = Math.abs(shiftHours);
+  const isShortTripAnchor = Boolean(prefs.shortTripStayHome && absShift >= 3);
   const isEastward = direction === 'EAST';
-  const ratePerDay = SPEED_RATES[prefs.speed] ?? 1.5;
 
-  const totalAdaptationDays = Math.max(1, Math.ceil(absShift / ratePerDay));
-  const preFlightDays =
-    prefs.strategy === 'PRE_FLIGHT' ? Math.min(3, Math.max(1, Math.floor(totalAdaptationDays / 2))) : 0;
-  const postFlightDays = Math.max(1, totalAdaptationDays - preFlightDays);
+  const rateConfig = ASYMMETRIC_RATES[prefs.speed] ?? ASYMMETRIC_RATES.AVERAGE;
+  const baseRate = isEastward ? rateConfig.east : rateConfig.west;
+  // Melatonin provides a modest phase-shift boost (~0.15h/day) when enabled
+  const ratePerDay = prefs.useMelatonin ? Math.min(2.0, baseRate + 0.15) : baseRate;
+
+  const totalAdaptationDays = isShortTripAnchor
+    ? 3
+    : Math.max(1, Math.ceil(absShift / ratePerDay));
+  const preFlightDays = isShortTripAnchor
+    ? 0
+    : prefs.strategy === 'PRE_FLIGHT'
+      ? Math.min(3, Math.max(1, Math.floor(totalAdaptationDays / 2)))
+      : 0;
+  const postFlightDays = isShortTripAnchor
+    ? 2
+    : Math.max(1, totalAdaptationDays - preFlightDays);
 
   const events: JetLagEvent[] = [];
 
@@ -156,11 +183,14 @@ export function generateJetLagSchedule(
     startTime: depUtc,
     endTime: arrUtc,
     title: `Flight: ${originLabel} → ${destLabel}${flightTag}`,
-    description: `In-flight transit from ${originLabel} to ${destLabel}. Set your watch to ${destLabel} time upon boarding and stay hydrated.`,
+    description: isShortTripAnchor
+      ? `Short-trip flight ${originLabel} → ${destLabel}. Stay hydrated and keep your body clock anchored to ${originLabel} home time.`
+      : `In-flight transit from ${originLabel} to ${destLabel}. Set your watch to ${destLabel} time upon boarding and stay hydrated.`,
     explanation:
-      'Cabin air has low humidity (<20%), which accelerates fatigue. Setting your mental clock to destination time at boarding reinforces behavioral entrainment.',
+      'Cabin air has low humidity (<20%), accelerating fatigue; avoid alcohol in-flight because it fragments REM sleep. Setting your mental clock early reinforces behavioral entrainment.',
     dayOffset: 0,
     displayTimezone: flight.destinationTimezone,
+    citationIds: [2, 4],
   });
 
   const depDatePrefix = flight.departureTimeLocal.slice(0, 10); // "YYYY-MM-DD"
@@ -178,10 +208,10 @@ export function generateJetLagSchedule(
     const fraction = Math.min(1, stepIndex / totalSteps);
 
     // Eastward advances clock (earlier sleep in origin wall-clock = negative minutes shift)
-    // Westward delays clock (later sleep in origin wall-clock = positive minutes shift)
-    const cumulativeShiftMinutes = Math.round(
-      (isEastward ? -1 : 1) * absShift * 60 * fraction
-    );
+    // Westward (including antidromic) delays clock (later sleep = positive minutes shift)
+    const cumulativeShiftMinutes = isShortTripAnchor
+      ? 0
+      : Math.round((isEastward ? -1 : 1) * absShift * 60 * fraction);
 
     const dayCalendarDate = format(
       addDays(parseISO(`${depDatePrefix}T00:00:00`), dayOffset),
@@ -231,6 +261,10 @@ export function generateJetLagSchedule(
 
     const actualSleepMins = differenceInMinutes(sleepEnd, sleepStart);
 
+    // Estimate biological phase markers: Tmin ≈ wake - 2.5h, DLMO ≈ bedtime - 2.0h
+    const tMinFormatted = formatInTimeZone(addMinutes(sleepEnd, -150), displayTz, 'h:mm a');
+    const dlmoFormatted = formatInTimeZone(addMinutes(sleepStart, -120), displayTz, 'h:mm a');
+
     if (actualSleepMins >= 120) {
       const hoursFormatted = (actualSleepMins / 60).toFixed(1).replace(/\.0$/, '');
       events.push({
@@ -238,29 +272,50 @@ export function generateJetLagSchedule(
         type: 'SLEEP',
         startTime: sleepStart,
         endTime: sleepEnd,
-        title: `Target Sleep (${hoursFormatted}h) — ${dayLabel}`,
-        description: `Sleep window shifted for ${isEastward ? 'eastward advance' : 'westward delay'}. Use an eye mask and earplugs if in transit.`,
-        explanation:
-          'Gradually anchoring your main sleep episode to the target timezone prevents circadian misalignment and preserves deep slow-wave and REM architecture.',
+        title: isShortTripAnchor
+          ? `Home-Anchored Sleep (${hoursFormatted}h) — ${dayLabel}`
+          : `Target Sleep (${hoursFormatted}h) — ${dayLabel}`,
+        description: isShortTripAnchor
+          ? `Short-trip protocol: stay anchored to ${originLabel} home sleep hours to avoid double jet lag.`
+          : antidromic
+            ? `Antidromic westward delay window (easier than advancing ${Math.round(24 - absShift)}h east). Use an eye mask if in transit.`
+            : `Sleep window shifted for ${isEastward ? 'eastward advance' : 'westward delay'}. Use an eye mask and earplugs if in transit.`,
+        explanation: isShortTripAnchor
+          ? `For trips of 3 days or less across ≥3 time zones, staying on home time prevents double circadian disruption. Estimated biological Tmin: ${tMinFormatted}.`
+          : `Estimated biological DLMO: ${dlmoFormatted}, Tmin: ${tMinFormatted}. Because the human clock averages τ ≈ 24.2h, delaying westward is biologically faster than advancing eastward.`,
         dayOffset,
         displayTimezone: displayTz,
+        citationIds: isShortTripAnchor ? [2] : [1, 2],
       });
 
-      // Light exposure windows based on Phase Response Curve (PRC), non-overlapping with SLEEP
-      if (isEastward) {
+      // Light exposure windows based on Phase Response Curve (PRC) relative to Tmin, non-overlapping with SLEEP
+      if (isShortTripAnchor) {
+        events.push({
+          id: `seek-light-${dayOffset}`,
+          type: 'SEEK_LIGHT',
+          startTime: sleepEnd,
+          endTime: addMinutes(sleepEnd, 120),
+          title: 'Anchor Light (Home Morning)',
+          description: `Get bright light during your ${originLabel} morning window to hold your home rhythm steady.`,
+          explanation: `Reinforcing bright light after your home Tmin (${tMinFormatted}) keeps your SCN anchored so you return home without re-adapting.`,
+          dayOffset,
+          displayTimezone: displayTz,
+          citationIds: [1, 2],
+        });
+      } else if (isEastward) {
         // Eastward (Phase Advance): Dim light / blue-blockers BEFORE early bedtime so endogenous
-        // melatonin rises smoothly without overlapping active sleep; Seek bright light upon wake.
+        // melatonin (DLMO) rises smoothly without overlapping active sleep; Seek bright light upon wake (after Tmin).
         events.push({
           id: `avoid-light-${dayOffset}`,
           type: 'AVOID_LIGHT',
           startTime: addMinutes(sleepStart, -90),
           endTime: sleepStart,
           title: 'Dim Lights & Blue-Blockers Before Sleep',
-          description: 'Keep environment dim or wear blue-blocking glasses / eye mask before target sleep onset.',
-          explanation:
-            'Bright light in your biological late evening suppresses melatonin and delays your clock—the opposite of what you need when flying east.',
+          description: 'Keep environment dim or wear blue-blocking glasses before target sleep onset.',
+          explanation: `Bright light after DLMO (${dlmoFormatted}) and before Tmin (${tMinFormatted}) delays your body clock—the opposite of what you need when flying east.`,
           dayOffset,
           displayTimezone: displayTz,
+          citationIds: [1, 2],
         });
 
         events.push({
@@ -269,25 +324,27 @@ export function generateJetLagSchedule(
           startTime: sleepEnd,
           endTime: addMinutes(sleepEnd, 120),
           title: 'Seek Bright Morning Light',
-          description: 'Get direct outdoor sunlight or high-lux bright light immediately after waking.',
-          explanation:
-            'Bright light right after your core body temperature minimum suppresses melatonin and advances your master clock toward your eastern destination.',
+          description: 'Get direct outdoor sunlight (≥2,500 lux) or bright indoor light immediately after waking.',
+          explanation: `Bright light after your estimated Tmin (${tMinFormatted}) suppresses melatonin and advances your master clock toward your eastern destination.`,
           dayOffset,
           displayTimezone: displayTz,
+          citationIds: [1, 2],
         });
       } else {
-        // Westward (Phase Delay): Seek bright light in evening before sleep, Avoid bright light upon early morning wake
+        // Westward (Phase Delay — including Antidromic): Seek bright light in evening before sleep, Avoid early morning glare.
         events.push({
           id: `seek-light-${dayOffset}`,
           type: 'SEEK_LIGHT',
           startTime: addMinutes(sleepStart, -150),
           endTime: addMinutes(sleepStart, -30),
-          title: 'Seek Evening Bright Light',
-          description: 'Expose yourself to bright natural or indoor light in the hours leading up to bedtime.',
-          explanation:
-            'Evening light exposure before sleep onset delays your circadian phase, helping you stay awake later to match a western timezone.',
+          title: antidromic ? 'Seek Evening Light (Antidromic Delay)' : 'Seek Evening Bright Light',
+          description: 'Expose yourself to bright natural or indoor light (≥2,500 lux) in the hours before bedtime.',
+          explanation: antidromic
+            ? `Advancing 9–12h eastward is biologically slow; evening light before Tmin (${tMinFormatted}) drives a faster, smoother antidromic westward delay.`
+            : `Evening light exposure before Tmin (${tMinFormatted}) delays your circadian phase, helping you stay awake later to match a western timezone.`,
           dayOffset,
           displayTimezone: displayTz,
+          citationIds: [1, 2],
         });
 
         events.push({
@@ -296,11 +353,11 @@ export function generateJetLagSchedule(
           startTime: sleepEnd,
           endTime: addMinutes(sleepEnd, 120),
           title: 'Avoid Early Morning Glare',
-          description: 'Wear sunglasses outdoors for the first 2 hours after waking.',
-          explanation:
-            'Avoiding intense early-morning light prevents premature phase advancement while your clock is delaying westward.',
+          description: 'Wear dark sunglasses outdoors for the first 2 hours after waking.',
+          explanation: `Avoiding intense light right after Tmin (${tMinFormatted}) prevents accidental phase advancement while your clock is delaying westward.`,
           dayOffset,
           displayTimezone: displayTz,
+          citationIds: [1, 2],
         });
       }
 
@@ -313,11 +370,12 @@ export function generateJetLagSchedule(
           startTime: melTime,
           endTime: addMinutes(melTime, 30),
           title: 'Take Low-Dose Melatonin (0.5mg – 3mg)',
-          description: 'Take melatonin 30–45 minutes before your target bedtime in a dim environment.',
+          description: 'Take melatonin 30–45 minutes before target sleep in a dim environment.',
           explanation:
-            'Exogenous melatonin acts as a chronobiotic signal ("chemical darkness") to your suprachiasmatic nucleus, accelerating sleep onset at your new target bedtime.',
+            'Exogenous melatonin acts as a chronobiotic signal ("chemical darkness") to the suprachiasmatic nucleus, easing sleep onset at your shifted bedtime.',
           dayOffset,
           displayTimezone: displayTz,
+          citationIds: [2, 4],
         });
       }
 
@@ -331,57 +389,70 @@ export function generateJetLagSchedule(
         title: 'Anchor Meal (High-Protein Breakfast)',
         description: 'Eat a protein-rich meal shortly after waking and hydrate with electrolytes.',
         explanation:
-          'Peripheral clocks in your liver and digestive tract synchronize to feeding-fasting cycles. Eating at destination morning time anchors metabolic rhythms.',
+          'Peripheral clocks in your liver and gut synchronize to feeding-fasting cycles. Anchoring breakfast to target morning time resets metabolic rhythms.',
         dayOffset,
         displayTimezone: displayTz,
+        citationIds: [3, 4],
       });
 
-      // Caffeine guidance (if enabled) — starts at +60m after wake so Meal and Caffeine do not overlap
+      // Caffeine guidance (if enabled) — starts +60m after wake and respects AASM 7h cutoff before next sleep
       if (prefs.useCaffeine) {
         const cafStart = addMinutes(sleepEnd, 60);
-        const cafEnd = addMinutes(sleepEnd, 180);
-        events.push({
-          id: `caffeine-${dayOffset}`,
-          type: 'CAFFEINE',
-          startTime: cafStart,
-          endTime: cafEnd,
-          title: 'Strategic Caffeine Window (Strict Cutoff After)',
-          description: 'Enjoy coffee or tea during this morning window; avoid all caffeine within 8 hours of target sleep.',
-          explanation:
-            'Caffeine blocks adenosine receptors to boost daytime alertness during adaptation, but has a 5–6 hour half-life that fragments recovery sleep if taken late.',
-          dayOffset,
-          displayTimezone: displayTz,
-        });
+        const nextSleepApprox = addMinutes(sleepStart, 24 * 60);
+        const aasmCutoff = addMinutes(nextSleepApprox, -420); // 7h before next sleep
+        const rawCafEnd = addMinutes(sleepEnd, 180);
+        const cafEnd = isBefore(aasmCutoff, rawCafEnd) ? aasmCutoff : rawCafEnd;
+
+        if (differenceInMinutes(cafEnd, cafStart) >= 30) {
+          events.push({
+            id: `caffeine-${dayOffset}`,
+            type: 'CAFFEINE',
+            startTime: cafStart,
+            endTime: cafEnd,
+            title: 'Strategic Caffeine Window (Strict Cutoff After)',
+            description: 'Enjoy coffee or tea during this morning window; stop all caffeine at least 7 hours before target sleep.',
+            explanation:
+              'Caffeine blocks adenosine receptors to boost daytime alertness, but has a 5–6 hour half-life that fragments deep recovery sleep if taken too late.',
+            dayOffset,
+            displayTimezone: displayTz,
+            citationIds: [4],
+          });
+        }
       }
     }
 
     // Strategic Nap if main sleep was truncated below 5 hours (300 mins) or completely overlapped by flight
     if (sleepTruncatedByFlight || actualSleepMins < 300) {
       let napStart = addMinutes(sleepEnd, 300);
-      let napEnd = addMinutes(napStart, 30);
+      let napEnd = addMinutes(napStart, 25);
 
       // Keep recovery nap clear of active boarding and landing buffers
       if (isBefore(napStart, boardingEnd) && isAfter(napEnd, boardingStart)) {
         napStart = boardingEnd;
-        napEnd = addMinutes(napStart, 30);
+        napEnd = addMinutes(napStart, 25);
       }
       if (isBefore(napStart, landingEnd) && isAfter(napEnd, landingStart)) {
         napStart = landingEnd;
-        napEnd = addMinutes(napStart, 30);
+        napEnd = addMinutes(napStart, 25);
       }
 
-      events.push({
-        id: `nap-${dayOffset}`,
-        type: 'NAP',
-        startTime: napStart,
-        endTime: napEnd,
-        title: 'Strategic Power Nap (30 mins)',
-        description: 'Take a brief 20–30 minute recovery nap. Set an alarm so you do not enter deep slow-wave sleep.',
-        explanation:
-          'Because flight transit shortened your core sleep block, a 30-minute power nap clears homeostatic sleep pressure without causing sleep inertia or ruining tonight’s target bedtime.',
-        dayOffset,
-        displayTimezone: displayTz,
-      });
+      // Respect AASM cutoff: nap should end at least 6h before next target sleep
+      const nextSleepCutoff = addMinutes(sleepStart, 18 * 60);
+      if (isBefore(napEnd, nextSleepCutoff)) {
+        events.push({
+          id: `nap-${dayOffset}`,
+          type: 'NAP',
+          startTime: napStart,
+          endTime: napEnd,
+          title: 'Strategic Power Nap (25 mins)',
+          description: 'Take a brief 20–25 minute recovery nap. Set an alarm so you avoid deep slow-wave sleep inertia.',
+          explanation:
+            'Because flight transit shortened core sleep, a 20–25 minute nap clears homeostatic sleep pressure while ending ≥6h before tonight’s target bedtime.',
+          dayOffset,
+          displayTimezone: displayTz,
+          citationIds: [4],
+        });
+      }
     }
   }
 

@@ -76,6 +76,7 @@ import {
   ExternalLink,
   RotateCcw,
   ChevronsUpDown,
+  Contrast,
 } from 'lucide-react';
 
 type PrimaryTab = 'PLANNER' | 'TIMELINE';
@@ -348,8 +349,11 @@ export default function Home() {
     };
   }, [visibleSchedule, now]);
 
-  // Compute effective Light / Dark theme (Base Theme + optional Circadian Auto-Theme override)
+  // Compute effective Light / Dark / E-Ink theme (Base Theme + optional Circadian Auto-Theme override)
   const { effectiveTheme, circadianThemeLabel } = useMemo(() => {
+    if (settings.themeMode === 'eink') {
+      return { effectiveTheme: 'eink' as const, circadianThemeLabel: 'E-Ink 1-Bit High Contrast' };
+    }
     const baseTheme: 'light' | 'dark' =
       settings.themeMode === 'system'
         ? systemPrefersDark
@@ -380,7 +384,7 @@ export default function Home() {
   useEffect(() => {
     if (!mounted) return;
     document.documentElement.dataset.theme = effectiveTheme;
-    document.documentElement.style.colorScheme = effectiveTheme;
+    document.documentElement.style.colorScheme = effectiveTheme === 'eink' ? 'light' : effectiveTheme;
   }, [mounted, effectiveTheme]);
 
   const locationOptions = useMemo(() => {
@@ -1126,14 +1130,14 @@ export default function Home() {
   return (
     <main className="main-container">
       {/* Compact Header, Dual Clocks & Live "Right Now" Strip */}
-      <header className="top-bar glass-card">
+      <header className="top-bar surface-card">
         <div className="brand-row">
           <div className="brand-left">
             <div className="logo-badge">
-              <Plane size={19} aria-hidden="true" />
+              <Plane size={20} aria-hidden="true" />
             </div>
             <div>
-              <h1>Chrono Healer</h1>
+              <h1>ChronoHealer</h1>
               <p className="subtitle">
                 {circadianThemeLabel ? circadianThemeLabel : 'Offline Circadian Companion'}
               </p>
@@ -1180,7 +1184,7 @@ export default function Home() {
 
           <div className="clock-node right">
             <span className="clock-code">{destShort}</span>
-            <strong className="clock-time accent-text">{destNowFormatted}</strong>
+            <strong className="clock-time">{destNowFormatted}</strong>
           </div>
         </div>
 
@@ -1197,7 +1201,7 @@ export default function Home() {
                 <span className="now-banner-kicker">
                   {primaryActiveEvent ? (
                     <>
-                      <span className="pulse-dot" /> RIGHT NOW ·{' '}
+                      <span className="status-dot" /> RIGHT NOW ·{' '}
                       {Math.max(1, differenceInMinutes(primaryActiveEvent.endTime, now))}m left
                     </>
                   ) : (
@@ -1237,7 +1241,7 @@ export default function Home() {
 
       {/* Subtle Dismissible Mobile Home-Screen Install Suggestion */}
       {showInstallBanner && (
-        <div className="install-hint-bar glass-card" role="region" aria-label="Install Web App">
+        <div className="install-hint-bar surface-card" role="region" aria-label="Install Web App">
           <div className="install-hint-left">
             <Smartphone size={17} aria-hidden="true" className="info-icon" />
             <div>
@@ -1291,7 +1295,7 @@ export default function Home() {
       {activeTab === 'PLANNER' && (
         <div className="planner-stack">
           {savedTrips.length > 0 && (
-            <aside className="saved-trips-section glass-card">
+            <aside className="saved-trips-section surface-card">
               <div className="section-title-row">
                 <Bookmark size={18} aria-hidden="true" className="info-icon" />
                 <div>
@@ -1333,7 +1337,7 @@ export default function Home() {
             </aside>
           )}
 
-          <section className="form-section glass-card">
+          <section className="form-section surface-card">
             <h2>Plan a Flight</h2>
 
             <div className="input-group">
@@ -1589,7 +1593,7 @@ export default function Home() {
       {/* VIEW 2: SCHEDULE */}
       {activeTab === 'TIMELINE' && (
         <section className="timeline-section">
-          <div className="timeline-header glass-card">
+          <div className="timeline-header surface-card">
             <div className="timeline-title-bar">
               <div>
                 <h2>Circadian Schedule</h2>
@@ -1682,7 +1686,10 @@ export default function Home() {
                         className="swimlane-gutter-cell"
                         style={{ height: `${lane.heightPx}px` }}
                       >
-                        <span className="lane-emoji">{lane.badge}</span>
+                        {lane.key === 'flight' && <Plane size={14} aria-hidden="true" />}
+                        {lane.key === 'sleep' && <BedDouble size={14} aria-hidden="true" />}
+                        {lane.key === 'light' && <Sun size={14} aria-hidden="true" />}
+                        {lane.key === 'cues' && <Coffee size={14} aria-hidden="true" />}
                         <span className="lane-name">{lane.label}</span>
                       </div>
                     ))}
@@ -1783,20 +1790,20 @@ export default function Home() {
 
                 <div className="visual-legend">
                   <span>
-                    <i className="legend-dot flight" /> Flight
+                    <i className="legend-swatch flight" aria-hidden="true" /> Flight
                   </span>
                   <span>
-                    <i className="legend-dot sleep" /> Sleep / Nap
+                    <i className="legend-swatch sleep" aria-hidden="true" /> Sleep / Nap
                   </span>
                   <span>
-                    <i className="legend-dot seek_light" /> Seek Light
+                    <i className="legend-swatch seek_light" aria-hidden="true" /> Seek Light
                   </span>
                   <span>
-                    <i className="legend-dot avoid_light" /> Avoid Light
+                    <i className="legend-swatch avoid_light" aria-hidden="true" /> Avoid Light
                   </span>
                   {settings.showAdvancedOptions && (
                     <span>
-                      <i className="legend-dot cues" /> Meals / Caffeine / Melatonin
+                      <i className="legend-swatch cues" aria-hidden="true" /> Meals / Caffeine / Melatonin
                     </span>
                   )}
                 </div>
@@ -1846,7 +1853,7 @@ export default function Home() {
           </div>
 
           {/* Agenda List with Bulk Expand/Collapse Tooltips & Live Sleep/Meal Logging */}
-          <div className="agenda-card glass-card" role="region" aria-label="Circadian Orders">
+          <div className="agenda-card surface-card" role="region" aria-label="Circadian Orders">
             <div className="agenda-toolbar">
               <span className="agenda-count-label">
                 {filteredSchedule.length} Circadian Orders
@@ -2094,7 +2101,7 @@ export default function Home() {
           {/* Collapsible Offline Delay / Re-Route Shifter */}
           <details
             id="delay-shifter-card"
-            className="glass-card disclosure-card schedule-tool-card"
+            className="surface-card disclosure-card schedule-tool-card"
             open={delayDrawerOpen || Boolean(delayNotice)}
             onToggle={e => setDelayDrawerOpen((e.currentTarget as HTMLDetailsElement).open)}
           >
@@ -2154,7 +2161,7 @@ export default function Home() {
 
           {/* Adaptation Tips (Hidden in Simple Mode; shown when Advanced Options is ON) */}
           {settings.showAdvancedOptions && (
-            <details className="glass-card disclosure-card schedule-tool-card">
+            <details className="surface-card disclosure-card schedule-tool-card">
               <summary className="disclosure-summary">
                 <div className="summary-left">
                   <Droplets size={18} aria-hidden="true" className="info-icon" />
@@ -2221,7 +2228,7 @@ export default function Home() {
             <section className="settings-group">
               <h3>Appearance</h3>
               <div className="theme-segmented" role="radiogroup" aria-label="Color Theme">
-                {(['system', 'light', 'dark'] as ThemeMode[]).map(mode => (
+                {(['system', 'light', 'dark', 'eink'] as ThemeMode[]).map(mode => (
                   <button
                     key={mode}
                     type="button"
@@ -2233,7 +2240,16 @@ export default function Home() {
                     {mode === 'system' && <Monitor size={14} aria-hidden="true" />}
                     {mode === 'light' && <Sun size={14} aria-hidden="true" />}
                     {mode === 'dark' && <Moon size={14} aria-hidden="true" />}
-                    <span>{mode === 'system' ? 'Browser' : mode === 'light' ? 'Light' : 'Dark'}</span>
+                    {mode === 'eink' && <Contrast size={14} aria-hidden="true" />}
+                    <span>
+                      {mode === 'system'
+                        ? 'Browser'
+                        : mode === 'light'
+                          ? 'Light'
+                          : mode === 'dark'
+                            ? 'Dark'
+                            : 'E-Ink'}
+                    </span>
                   </button>
                 ))}
               </div>
@@ -2243,8 +2259,8 @@ export default function Home() {
                   <strong>Auto-Adjust for Light / Dark Exposure</strong>
                   <span>
                     Switches to Light during Seek Light windows and Dark during Avoid Light / Sleep
-                    windows.
-                    {circadianThemeLabel ? ` Currently: ${circadianThemeLabel}.` : ''}
+                    windows (paused while E-Ink 1-Bit is active).
+                    {circadianThemeLabel ? ` Active: ${circadianThemeLabel}.` : ''}
                   </span>
                 </div>
                 <input
@@ -2397,20 +2413,28 @@ export default function Home() {
               </summary>
               <div className="about-meta-body">
                 <p>
-                  <strong>Chrono Healer v{APP_VERSION}</strong> · Offline-First Circadian PWA
+                  <strong>ChronoHealer v{APP_VERSION}</strong> · Offline-First Monochrome Circadian PWA
                 </p>
                 <p>
                   <strong>License:</strong> MIT License (Copyright &copy; 2026 Sasha R). Provided
                   for informational and educational purposes only—not medical advice.
                 </p>
                 <p>
-                  <strong>Data &amp; Attributions:</strong> Optional callsign routing via{' '}
+                  <strong>Attribution &amp; Notices:</strong> Full third-party notices and
+                  chronobiology citations live in{' '}
+                  <a
+                    href="https://github.com/SRINIOLO2/JetLagCalculator/blob/main/THIRD_PARTY_NOTICES.md"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    THIRD_PARTY_NOTICES.md
+                  </a>
+                  . Optional callsign routing via{' '}
                   <a href="https://www.adsbdb.com/" target="_blank" rel="noopener noreferrer">
                     ADSBDB
                   </a>
-                  ; timezone math via IANA Time Zone Database (<code>Intl</code> &amp;{' '}
-                  <code>date-fns-tz</code>); icons by Lucide (ISC); built with Next.js &amp; React
-                  (MIT).
+                  ; timezone math via IANA TZDB (<code>Intl</code> &amp; <code>date-fns-tz</code>);
+                  icons by Lucide (ISC); built with Next.js &amp; React (MIT).
                 </p>
               </div>
             </details>

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'chrono-healer-pwa-v3.1';
+const CACHE_NAME = 'chrono-healer-pwa-v4.0';
 const PRECACHE_URLS = ['./', './manifest.json', './icon.svg'];
 
 self.addEventListener('install', event => {

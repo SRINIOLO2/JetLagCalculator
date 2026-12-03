@@ -369,7 +369,7 @@ export function generateJetLagSchedule(
           endTime: addMinutes(sleepEnd, 120),
           title: 'Seek Bright Morning Light',
           description: 'Get direct outdoor sunlight (≥2,500 lux) or bright indoor light immediately after waking.',
-          explanation: `Bright light after your estimated Tmin (${tMinFormatted}) suppresses melatonin and advances your master clock toward your eastern destination.`,
+          explanation: `Bright light after your estimated Tmin (${tMinFormatted}) suppresses melatonin and advances your central circadian clock toward your eastern destination.`,
           dayOffset,
           displayTimezone: displayTz,
           citationIds: [1, 2],

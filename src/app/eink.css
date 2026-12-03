@@ -1,0 +1,47 @@
+/* Opt-in High-Contrast 1-Bit E-Ink Mode ([data-theme="eink"])
+ * Pure #FFFFFF / #000000 polarity, crisp 2px frames, zero transitions/animations
+ * to prevent ghosting and unnecessary redraws on E-Paper (EPD) displays.
+ */
+
+[data-theme="eink"] {
+  color-scheme: light;
+  --bg-primary: #FFFFFF;
+  --bg-surface: #FFFFFF;
+  --bg-elevated: #FFFFFF;
+  --bg-subtle: #FFFFFF;
+  --bg-input: #FFFFFF;
+  --bg-chart: #FFFFFF;
+  --bg-gutter: #FFFFFF;
+
+  --fg-primary: #000000;
+  --fg-muted: #000000;
+
+  --border-strong: #000000;
+  --border-subtle: #000000;
+  --focus-ring: #000000;
+
+  --accent-solid: #000000;
+  --accent-on-solid: #FFFFFF;
+  --hatch-line: #000000;
+  --stripe-line: #000000;
+
+  --semantic-ok: #000000;
+  --semantic-ok-bg: #FFFFFF;
+  --semantic-warn: #000000;
+  --semantic-warn-bg: #FFFFFF;
+  --semantic-error: #000000;
+  --semantic-error-bg: #FFFFFF;
+}
+
+[data-theme="eink"] *,
+[data-theme="eink"] *::before,
+[data-theme="eink"] *::after {
+  transition: none !important;
+  animation: none !important;
+  box-shadow: none !important;
+}
+
+[data-theme="eink"] .btn-danger {
+  background: #000000;
+  color: #FFFFFF;
+}

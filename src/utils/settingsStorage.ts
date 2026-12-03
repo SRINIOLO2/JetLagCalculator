@@ -1,4 +1,4 @@
-export type ThemeMode = 'system' | 'dark' | 'light';
+export type ThemeMode = 'system' | 'dark' | 'light' | 'eink';
 
 export interface AppSettings {
   demoMode: boolean;
@@ -33,7 +33,10 @@ export function loadAppSettings(): AppSettings {
     if (!raw) return { ...DEFAULT_APP_SETTINGS };
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
     const validTheme: ThemeMode =
-      parsed.themeMode === 'dark' || parsed.themeMode === 'light' || parsed.themeMode === 'system'
+      parsed.themeMode === 'dark' ||
+      parsed.themeMode === 'light' ||
+      parsed.themeMode === 'eink' ||
+      parsed.themeMode === 'system'
         ? parsed.themeMode
         : 'system';
     return {

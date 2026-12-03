@@ -1,15 +1,17 @@
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
+import './eink.css';
 import { ServiceWorkerRegistrar } from '@/components/ServiceWorkerRegistrar';
 
 export const metadata: Metadata = {
-  title: 'Chrono Healer — Offline Jet Lag & Circadian Companion',
-  description: 'Intelligently schedule sleep, light exposure, melatonin, caffeine, and meals to eliminate jet lag—100% offline in the air.',
+  title: 'ChronoHealer — Offline Jet Lag & Circadian Companion',
+  description:
+    'Local-first, monochrome-first offline circadian companion for sleep, light, melatonin, caffeine, and anchor meals.',
   manifest: './manifest.json',
   appleWebApp: {
     capable: true,
     statusBarStyle: 'black-translucent',
-    title: 'Chrono Healer',
+    title: 'ChronoHealer',
   },
   icons: {
     icon: './icon.svg',
@@ -18,7 +20,11 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: '#07090E',
+  colorScheme: 'light dark',
+  themeColor: [
+    { media: '(prefers-color-scheme: light)', color: '#F2F2F2' },
+    { media: '(prefers-color-scheme: dark)', color: '#121212' },
+  ],
   width: 'device-width',
   initialScale: 1,
   maximumScale: 5,

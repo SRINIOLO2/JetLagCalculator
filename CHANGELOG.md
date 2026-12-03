@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [4.0.0] — 2026-12-02
+
+### Added
+- **Humanist & Sovereign Constitution Governance Files**: Added `.humanistdevmcp.toml` (`static_webapp`, `public`, `south-bay`), `THIRD_PARTY_NOTICES.md`, `Makefile` (`setup`, `lint`, `test`, `build`, `check`), and all 6 ordered clauses in `README.md`.
+- **E-Ink / High-Contrast (1-Bit) Appearance Mode**: Selectable in **Menu → Appearance** (`Browser`, `Light`, `Dark`, `E-Ink 1-Bit`) rendering pure `#FFFFFF`/`#000000` with `2px` solid structural borders and zero transitions for e-paper displays.
+
+### Changed
+- **Monochrome-First Display Physics (`src/app/globals.css`)**:
+  - Replaced dark-indigo glassmorphism, radial background glows, and `backdrop-filter` blur with calibrated **Positive Polarity Light** (`#F2F2F2` / `#FAFAFA` / `#121212`) and **Anti-Halation Emissive Dark** (`#121212` / `#1E1E1E` / `#FAFAFA`, $\ge 7:1$ text contrast) declared with `color-scheme: light dark` and `@media (prefers-color-scheme: dark)`.
+  - Replaced the 8 rainbow event colors on the Swimlane Timeline, All-Days strips, and Agenda badges with **strict monochrome luminance steps + WCAG 1.4.1 geometric patterns/borders** (solid fill, inverted fill, 45° diagonal hatch, double-outline, dashed outline) paired with direct inline labels. Color is reserved strictly for status/warnings (`Online`, `Offline / Delay`, `Reset`).
+  - Upgraded ergonomics & accessibility: `48px` minimum touch targets (`--target-min: 48px`), `16px` body floor, `font-variant-numeric: tabular-nums` on clocks and schedule timestamps, bold `3px :focus-visible` outlines, crisp `2px` structural borders, and `@media (prefers-reduced-motion: reduce)`.
+- **Inclusive Terminology**: Replaced `"master clock"` phrasing in `src/utils/jetLagAlgorithm.ts` and `src/utils/__tests__/icsGenerator.test.ts` with `"central circadian clock"`.
+- Bumped Service Worker cache name in `public/sw.js` to `chrono-healer-pwa-v4.0` and updated monochrome PWA icon (`public/icon.svg`).
+
+---
+
 ## [3.1.0] — 2026-11-30
 
 ### Added

@@ -1,0 +1,13 @@
+[project]
+name = "ChronoHealer"
+archetype = "static_webapp"
+visibility = "public"
+
+[land_acknowledgment]
+location_profile = "south-bay"
+tribes = ["Mutsun", "Tamien", "Chochenyo", "Ohlone"]
+
+[display]
+target = "emissive_oled"
+color_strategy = "monochrome_first_semantic_status"
+eink_mode_supported = true

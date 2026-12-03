@@ -41,4 +41,4 @@ export const RESEARCH_CITATIONS: ResearchCitation[] = [
   },
 ];
 
-export const APP_VERSION = '3.1.0';
+export const APP_VERSION = '4.0.0';

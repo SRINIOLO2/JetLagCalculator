@@ -18,7 +18,7 @@ describe('ICS Generator & Offline Trip Storage', () => {
       endTime: new Date('2026-11-15T22:45:00Z'),
       title: 'Take Low-Dose Melatonin',
       description: 'Take 0.5mg-3mg 45m before target sleep.',
-      explanation: 'Signals darkness to master clock.',
+      explanation: 'Signals darkness to central circadian clock.',
       dayOffset: 0,
       displayTimezone: 'Europe/London',
     },
@@ -53,7 +53,7 @@ describe('ICS Generator & Offline Trip Storage', () => {
     expect(ics).toContain('SUMMARY:💊 Take Low-Dose Melatonin');
     expect(ics).toContain('SUMMARY:🛋️ Strategic Power Nap (30 mins)');
     expect(ics).toContain('SUMMARY:🍽️ Anchor Meal (High-Protein Breakfast)');
-    expect(ics).toContain('Signals darkness to master clock.');
+    expect(ics).toContain('Signals darkness to central circadian clock.');
     expect(ics).toContain('BEGIN:VALARM');
     expect(ics).toContain('TRIGGER:-PT15M');
     expect(ics).toContain('END:VCALENDAR');
@@ -122,12 +122,12 @@ describe('ICS Generator & Offline Trip Storage', () => {
       saveAppSettings({
         ...defaults,
         demoMode: true,
-        themeMode: 'light',
+        themeMode: 'eink',
         autoCircadianTheme: true,
       });
       const reloaded = loadAppSettings();
       expect(reloaded.demoMode).toBe(true);
-      expect(reloaded.themeMode).toBe('light');
+      expect(reloaded.themeMode).toBe('eink');
       expect(reloaded.autoCircadianTheme).toBe(true);
 
       // Full reset clears settings and saved trips cleanly

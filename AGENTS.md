@@ -29,7 +29,7 @@ This document defines the architectural invariants, Humanist & Sovereign Enginee
    - `AVOID_LIGHT` and `SEEK_LIGHT` must never overlap active `SLEEP` or `NAP` timestamps (`startA < endB && startB < endA === false`).
    - Staggered post-wake cues (`MEAL` before `CAFFEINE`) and `MELATONIN` must not collide on the same visual swimlane track (`vitest` Test #8 in `src/utils/__tests__/jetLagAlgorithm.test.ts`).
 7. **PWA Cache-Busting Discipline**:
-   - Whenever modifying `src/app/` UI, styles, or client routing, bump `CACHE_NAME` in `public/sw.js` (currently `'chrono-healer-pwa-v4.0'`) so installed iOS/iPadOS/Android PWAs fetch fresh HTML (`Network-First`) and refresh static assets immediately when back online.
+   - Whenever modifying `src/app/` UI, styles, or client routing, bump `CACHE_NAME` in `public/sw.js` (currently `'chrono-healer-pwa-v4.1'`) so installed iOS/iPadOS/Android PWAs fetch fresh HTML (`Network-First`) and refresh static assets immediately when back online.
 
 ---
 
@@ -76,8 +76,8 @@ All changes to scheduling logic, timezone resolution, storage, or calendar expor
 make check    # or individually: npm test && npm run lint && npm run build
 ```
 
-- **Automated Test Suites (`vitest.config.ts`)**: `20` tests across 3 files:
+- **Automated Test Suites (`vitest.config.ts`)**: `21` tests across 3 files:
   - `src/utils/__tests__/airports.test.ts` (5 tests: IATA/city search, label formatting, timezone resolution, flight lookup/presets)
-  - `src/utils/__tests__/jetLagAlgorithm.test.ts` (12 tests: IANA wall-clock parsing, IDL shortest path, adaptation speed rates, `PRE_FLIGHT` vs. `ARRIVAL_ONLY`, melatonin/caffeine toggles, meal & truncated-sleep nap rules, `applyFlightDelay`, non-overlapping light/sleep/cue verification, antidromic `+9h..+12h` westward delay, short-trip home anchor, `citationIds`, and live actual sleep/meal recalculation)
+  - `src/utils/__tests__/jetLagAlgorithm.test.ts` (13 tests: IANA wall-clock parsing, IDL shortest path, adaptation speed rates, `PRE_FLIGHT` vs. `ARRIVAL_ONLY`, melatonin/caffeine toggles, meal & truncated-sleep nap rules, `applyFlightDelay`, non-overlapping light/sleep/cue verification, antidromic `+9h..+12h` westward delay, short-trip home anchor, `citationIds`, live actual sleep/meal recalculation, and `getMajorityDateLabel` overnight date resolution)
   - `src/utils/__tests__/icsGenerator.test.ts` (3 tests: RFC 5545 `.ics` output with `VALARM` triggers, offline `localStorage` trip CRUD, and `settingsStorage` / full reset persistence)
 - When fixing a bug or adding a scheduling rule, write a deterministic failing test in `src/utils/__tests__/` first, watch it fail, and then implement the minimal production code to make it pass.

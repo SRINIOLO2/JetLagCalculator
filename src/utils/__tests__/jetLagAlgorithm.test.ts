@@ -3,8 +3,10 @@ import {
   generateJetLagSchedule,
   applyFlightDelay,
   calculateShortestPhaseShift,
+  getMajorityDateLabel,
   FlightDetails,
   UserPreferences,
+  JetLagEvent,
 } from '../jetLagAlgorithm';
 
 describe('Multi-Pillar Circadian Algorithm & Delay Engine', () => {
@@ -242,5 +244,49 @@ describe('Multi-Pillar Circadian Algorithm & Delay Engine', () => {
     expect(newDay0Caffeine.startTime.getTime()).toBeGreaterThanOrEqual(newDay0Meal.endTime.getTime());
     // Day +1 target sleep shifts later to bridge from the late wake instead of jumping harshly
     expect(newDay1Sleep.startTime.getTime()).toBeGreaterThan(baseDay1Sleep.startTime.getTime());
+  });
+
+  it('13. Computes majority calendar date label for overnight day schedules', () => {
+    const overnightEvents: JetLagEvent[] = [
+      {
+        id: 'ev-1',
+        type: 'AVOID_LIGHT',
+        // 23:00 to 00:00 Dec 3 GMT (60m on Dec 3)
+        startTime: new Date('2026-12-03T23:00:00Z'),
+        endTime: new Date('2026-12-04T00:00:00Z'),
+        title: 'Avoid Light',
+        description: '',
+        explanation: '',
+        dayOffset: 0,
+        displayTimezone: 'Europe/London',
+      },
+      {
+        id: 'ev-2',
+        type: 'FLIGHT',
+        // 23:30 Dec 3 to 06:30 Dec 4 GMT (30m Dec 3, 390m Dec 4)
+        startTime: new Date('2026-12-03T23:30:00Z'),
+        endTime: new Date('2026-12-04T06:30:00Z'),
+        title: 'Flight',
+        description: '',
+        explanation: '',
+        dayOffset: 0,
+        displayTimezone: 'Europe/London',
+      },
+      {
+        id: 'ev-3',
+        type: 'SEEK_LIGHT',
+        // 06:30 to 08:30 Dec 4 GMT (120m Dec 4)
+        startTime: new Date('2026-12-04T06:30:00Z'),
+        endTime: new Date('2026-12-04T08:30:00Z'),
+        title: 'Seek Light',
+        description: '',
+        explanation: '',
+        dayOffset: 0,
+        displayTimezone: 'Europe/London',
+      },
+    ];
+
+    expect(getMajorityDateLabel(overnightEvents, 'Europe/London')).toBe('Dec 4');
+    expect(getMajorityDateLabel([], 'Europe/London')).toBe('');
   });
 });

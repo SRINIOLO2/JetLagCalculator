@@ -517,3 +517,57 @@ export function generateJetLagSchedule(
 
   return events.sort((a, b) => a.startTime.getTime() - b.startTime.getTime());
 }
+
+/**
+ * Returns the calendar date ("MMM d", e.g. "Dec 4") containing the majority of
+ * scheduled event minutes for a day group in the given IANA timezone.
+ */
+export function getMajorityDateLabel(
+  eventsForDay: JetLagEvent[],
+  displayTimezone: string
+): string {
+  if (eventsForDay.length === 0) return '';
+
+  const tz = displayTimezone || eventsForDay[0].displayTimezone || 'UTC';
+  const durationByDate = new Map<string, number>();
+
+  for (const ev of eventsForDay) {
+    const startMs = ev.startTime.getTime();
+    const endMs = Math.max(startMs, ev.endTime.getTime());
+
+    try {
+      if (endMs === startMs) {
+        const key = formatInTimeZone(ev.startTime, tz, 'yyyy-MM-dd');
+        durationByDate.set(key, (durationByDate.get(key) ?? 0) + 1);
+        continue;
+      }
+
+      let cursorMs = startMs;
+      let guard = 0;
+      while (cursorMs < endMs && guard < 14) {
+        guard++;
+        const dateKey = formatInTimeZone(new Date(cursorMs), tz, 'yyyy-MM-dd');
+        const nextDayStr = format(addDays(parseISO(`${dateKey}T12:00:00`), 1), 'yyyy-MM-dd');
+        const nextMidnightMs = fromZonedTime(`${nextDayStr}T00:00:00`, tz).getTime();
+        const sliceEnd = nextMidnightMs > cursorMs ? Math.min(endMs, nextMidnightMs) : endMs;
+        const mins = Math.max(1, Math.round((sliceEnd - cursorMs) / 60000));
+        durationByDate.set(dateKey, (durationByDate.get(dateKey) ?? 0) + mins);
+        cursorMs = sliceEnd;
+      }
+    } catch {
+      const key = format(ev.startTime, 'yyyy-MM-dd');
+      durationByDate.set(key, (durationByDate.get(key) ?? 0) + 1);
+    }
+  }
+
+  let bestDateKey = '';
+  let bestMins = -1;
+  durationByDate.forEach((mins, dateKey) => {
+    if (mins > bestMins || (mins === bestMins && dateKey > bestDateKey)) {
+      bestMins = mins;
+      bestDateKey = dateKey;
+    }
+  });
+
+  return bestDateKey ? format(parseISO(`${bestDateKey}T12:00:00`), 'MMM d') : '';
+}

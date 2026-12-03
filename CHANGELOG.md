@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [4.1.0] — 2026-12-02
+
+### Added
+- **Schedule-Only Default UX (Timeshifter Flow)**: First launch opens on **Plan a Flight**; once a trip is saved or loaded, the app locks cleanly into the **Schedule** view (removing the tab bar and top HUD banner), with **Plan or Switch Flight** accessible from the Settings (`⚙`) menu.
+- **Majority-Date Day Selector Pills & `"All"`**: Added pure `getMajorityDateLabel` helper (`src/utils/jetLagAlgorithm.ts`) so day selector buttons and multi-day progression strips display the majority calendar date (e.g. `Dec 4`), plus a clean **`All`** toggle.
+- **Live Offline Mental Clock Time**: Displays live hardware/IANA destination (or home-anchored) local time inside both the `FLIGHT` expandable note and **Travel Tips → Mental Clock**.
+- **Responsive Landscape Split Layout**: Wide and horizontal viewports display a sticky 2-column chart + schedule layout.
+- **In-App Constitutional Clauses**: Added all 6 Honor, Land Acknowledgment (`Mutsun, Tamien, Chochenyo, and Ohlone`), Authorship, AI Transparency, Attribution, and MIT Licensing clauses inside **Settings → Version, License & Attributions**.
+
+### Changed
+- **Minimal Copy & Icon-Only Header**: Removed header subtitle, icon labels (`Online`, `Menu`), dual-clock header strip, `"Expand View"` chart toggle, `"Expand All"` toolbar, and `"average pace"` tips subtext.
+- **Exclusive Single-Open Tooltips & Inline Flight Delay**: Opening any schedule card automatically closes previously opened cards, and **Delay / Re-route** now lives directly on the `FLIGHT` schedule item.
+- Bumped Service Worker cache name in `public/sw.js` to `chrono-healer-pwa-v4.1`.
+
+---
+
 ## [4.0.0] — 2026-12-02
 
 ### Added

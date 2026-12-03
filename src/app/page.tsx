@@ -4,7 +4,7 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import {
   generateJetLagSchedule,
   applyFlightDelay,
-  calculateShortestPhaseShift,
+  getMajorityDateLabel,
   FlightDetails,
   UserPreferences,
   JetLagEvent,
@@ -59,14 +59,12 @@ import {
   Bookmark,
   Trash2,
   Info,
-  Sparkles,
   Droplets,
   CheckCircle2,
+  ArrowLeft,
   ArrowLeftRight,
   ChevronRight,
   SlidersHorizontal,
-  Maximize2,
-  Minimize2,
   X,
   Settings,
   BookOpen,
@@ -75,7 +73,6 @@ import {
   Monitor,
   ExternalLink,
   RotateCcw,
-  ChevronsUpDown,
   Contrast,
 } from 'lucide-react';
 
@@ -103,7 +100,6 @@ interface SwimlaneSegment {
 interface SwimlaneLaneData {
   key: SwimlaneKey;
   label: string;
-  badge: string;
   subRowCount: number;
   heightPx: number;
   segments: SwimlaneSegment[];
@@ -115,11 +111,11 @@ interface SwimlaneTick {
   dateLabel?: string;
 }
 
-const SWIMLANE_DEFS: { key: SwimlaneKey; label: string; badge: string }[] = [
-  { key: 'flight', label: 'Transit', badge: '✈️' },
-  { key: 'sleep', label: 'Sleep / Nap', badge: '🛏️' },
-  { key: 'light', label: 'Light', badge: '☀️' },
-  { key: 'cues', label: 'Cues', badge: '☕' },
+const SWIMLANE_DEFS: { key: SwimlaneKey; label: string }[] = [
+  { key: 'flight', label: 'Transit' },
+  { key: 'sleep', label: 'Sleep / Nap' },
+  { key: 'light', label: 'Light' },
+  { key: 'cues', label: 'Cues' },
 ];
 
 const EVENT_PRIORITY: Record<EventType, number> = {
@@ -209,9 +205,8 @@ export default function Home() {
 
   const [schedule, setSchedule] = useState<JetLagEvent[]>([]);
   const [selectedDayOffset, setSelectedDayOffset] = useState<number | 'ALL'>(0);
-  const [isTimelineExpanded, setIsTimelineExpanded] = useState(false);
   const [highlightedEventId, setHighlightedEventId] = useState<string | null>(null);
-  const [expandedEventIds, setExpandedEventIds] = useState<Record<string, boolean>>({});
+  const [expandedEventId, setExpandedEventId] = useState<string | null>(null);
   const [delayDrawerOpen, setDelayDrawerOpen] = useState(false);
 
   const [savedTrips, setSavedTrips] = useState<SavedTrip[]>([]);
@@ -297,11 +292,14 @@ export default function Home() {
       setSchedule(initialSchedule);
 
       const nowMs = Date.now();
-      const tripStartMs = initialSchedule[0]?.startTime.getTime() ?? 0;
-      const tripEndMs = initialSchedule[initialSchedule.length - 1]?.endTime.getTime() ?? 0;
-      setActiveTab(nowMs >= tripStartMs && nowMs <= tripEndMs ? 'TIMELINE' : 'PLANNER');
+      const activeEvent = initialSchedule.find(
+        e => e.startTime.getTime() <= nowMs && e.endTime.getTime() >= nowMs
+      );
+      setSelectedDayOffset(activeEvent ? activeEvent.dayOffset : 0);
+      setActiveTab('TIMELINE');
     } else {
       setSchedule(generateJetLagSchedule(flight, prefs, {}));
+      setActiveTab('PLANNER');
     }
 
     const timer = setInterval(() => setNow(new Date()), 30000);
@@ -334,19 +332,13 @@ export default function Home() {
     return schedule.filter(ev => ev.type !== 'MELATONIN' && ev.type !== 'CAFFEINE');
   }, [schedule, settings.showAdvancedOptions]);
 
-  // Determine current active event (prioritized) & next upcoming event for the Top "Now" Banner
-  const { primaryActiveEvent, secondaryActiveEvents, nextEvent } = useMemo(() => {
+  // Determine current active event (used for Auto-Theme and active-row badge)
+  const primaryActiveEvent = useMemo(() => {
     const currentMs = now.getTime();
     const active = visibleSchedule
       .filter(e => e.startTime.getTime() <= currentMs && e.endTime.getTime() >= currentMs)
       .sort((a, b) => (EVENT_PRIORITY[a.type] ?? 99) - (EVENT_PRIORITY[b.type] ?? 99));
-    const upcoming =
-      visibleSchedule.find(e => e.startTime.getTime() > currentMs) || visibleSchedule[0];
-    return {
-      primaryActiveEvent: active[0] || null,
-      secondaryActiveEvents: active.slice(1),
-      nextEvent: upcoming,
-    };
+    return active[0] || null;
   }, [visibleSchedule, now]);
 
   // Compute effective Light / Dark / E-Ink theme (Base Theme + optional Circadian Auto-Theme override)
@@ -738,9 +730,8 @@ export default function Home() {
     setRerouteInput('');
     setDelayNotice('');
     setSelectedDayOffset(0);
-    setIsTimelineExpanded(false);
     setHighlightedEventId(null);
-    setExpandedEventIds({});
+    setExpandedEventId(null);
     setDelayDrawerOpen(false);
     setConfirmResetOpen(false);
     setIsMenuOpen(false);
@@ -778,21 +769,12 @@ export default function Home() {
       setSelectedDayOffset(dayOffset);
     }
     setHighlightedEventId(eventId);
-    setExpandedEventIds(prev => ({ ...prev, [eventId]: true }));
+    setExpandedEventId(eventId);
     setTimeout(() => {
       const targetEl = document.getElementById(`agenda-row-${eventId}`);
       if (targetEl) {
         targetEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       }
-    }, 60);
-  };
-
-  const handleOpenDelayShifter = () => {
-    setActiveTab('TIMELINE');
-    setDelayDrawerOpen(true);
-    setTimeout(() => {
-      const el = document.getElementById('delay-shifter-card');
-      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }, 60);
   };
 
@@ -838,46 +820,33 @@ export default function Home() {
     return <div className={`event-icon-badge ${lower}`}>{iconNode}</div>;
   };
 
-  const phaseSummary = useMemo(() => {
-    try {
-      const depUtc = fromZonedTime(flight.departureTimeLocal, flight.originTimezone);
-      return calculateShortestPhaseShift(
-        flight.originTimezone,
-        flight.destinationTimezone,
-        depUtc
-      );
-    } catch {
-      return { shiftHours: 0, direction: 'NONE' as const, antidromic: false };
-    }
-  }, [flight.departureTimeLocal, flight.originTimezone, flight.destinationTimezone]);
-
   const uniqueDayOffsets = useMemo(() => {
     const set = new Set<number>();
     visibleSchedule.forEach(e => set.add(e.dayOffset));
     return Array.from(set).sort((a, b) => a - b);
   }, [visibleSchedule]);
 
+  const dayMetaList = useMemo(() => {
+    return uniqueDayOffsets.map(offset => {
+      const dayEvents = visibleSchedule.filter(e => e.dayOffset === offset);
+      const tz = offset < 0 ? flight.originTimezone : flight.destinationTimezone;
+      const fallback = offset === 0 ? 'Flight' : offset < 0 ? `Day ${offset}` : `Day +${offset}`;
+      const dateLabel = getMajorityDateLabel(dayEvents, tz) || fallback;
+      return { offset, dateLabel, tz };
+    });
+  }, [uniqueDayOffsets, visibleSchedule, flight.originTimezone, flight.destinationTimezone]);
+
+  const dayLabelMap = useMemo(() => {
+    const map = new Map<number, string>();
+    dayMetaList.forEach(d => map.set(d.offset, d.dateLabel));
+    return map;
+  }, [dayMetaList]);
+
   const filteredSchedule = useMemo(() => {
     if (selectedDayOffset === 'ALL') return visibleSchedule;
     const dayItems = visibleSchedule.filter(e => e.dayOffset === selectedDayOffset);
     return dayItems.length > 0 ? dayItems : visibleSchedule;
   }, [visibleSchedule, selectedDayOffset]);
-
-  const areAllVisibleExpanded =
-    filteredSchedule.length > 0 &&
-    filteredSchedule.every(ev => Boolean(expandedEventIds[ev.id]));
-
-  const handleToggleExpandAll = () => {
-    if (areAllVisibleExpanded) {
-      setExpandedEventIds({});
-    } else {
-      const next: Record<string, boolean> = { ...expandedEventIds };
-      filteredSchedule.forEach(ev => {
-        next[ev.id] = true;
-      });
-      setExpandedEventIds(next);
-    }
-  };
 
   const origShort =
     flight.originCode || flight.originTimezone.split('/').pop()?.replace(/_/g, ' ') || 'Origin';
@@ -924,7 +893,7 @@ export default function Home() {
       const windowEndMs = windowStartMs + totalHours * 3600000;
       const spanMs = windowEndMs - windowStartMs;
 
-      const stepHours = totalHours > 24 ? 6 : 3;
+      const stepHours = totalHours >= 18 ? 6 : 3;
       const ticks: SwimlaneTick[] = [];
       let prevDateTag = '';
       for (let h = 0; h <= totalHours; h += stepHours) {
@@ -937,7 +906,7 @@ export default function Home() {
         ticks.push({ pct, timeLabel, dateLabel: showDate ? dateTag : undefined });
       }
 
-      const pillH = isTimelineExpanded ? 44 : 26;
+      const pillH = 34;
       const rowGap = 5;
       const padY = 6;
 
@@ -1024,7 +993,6 @@ export default function Home() {
         return {
           key: def.key,
           label: def.label,
-          badge: def.badge,
           subRowCount,
           heightPx,
           segments,
@@ -1036,8 +1004,8 @@ export default function Home() {
       const rangeEndLabel = formatInTimeZone(new Date(windowEndMs), axisTz, 'MMM d');
       const dateRangeTitle =
         rangeStartLabel === rangeEndLabel
-          ? `${rangeStartLabel} (${axisTzShort})`
-          : `${rangeStartLabel} – ${rangeEndLabel} (${axisTzShort})`;
+          ? `${rangeStartLabel} · ${axisTzShort}`
+          : `${rangeStartLabel} – ${rangeEndLabel} · ${axisTzShort}`;
 
       return { lanes, ticks, dateRangeTitle, pillH, rowGap, padY };
     } catch {
@@ -1052,18 +1020,16 @@ export default function Home() {
     flight.flightNumber,
     origShort,
     destShort,
-    isTimelineExpanded,
   ]);
 
-  // Stacked per-day summary strips for "All Days"
+  // Stacked per-day summary strips for "All"
   const allDaysStrips = useMemo(() => {
     if (selectedDayOffset !== 'ALL' || visibleSchedule.length === 0) return [];
     const barTypes = new Set<EventType>(['FLIGHT', 'SLEEP', 'NAP', 'SEEK_LIGHT', 'AVOID_LIGHT']);
-    return uniqueDayOffsets.map(offset => {
+    return dayMetaList.map(({ offset, dateLabel, tz }) => {
       const dayEvents = visibleSchedule.filter(
         e => e.dayOffset === offset && barTypes.has(e.type)
       );
-      const tz = offset < 0 ? flight.originTimezone : flight.destinationTimezone;
       const blocks = dayEvents
         .map(ev => {
           try {
@@ -1095,17 +1061,12 @@ export default function Home() {
       }[];
       return {
         offset,
-        label: offset === 0 ? '✈️ Flight' : offset < 0 ? `Day ${offset}` : `Day +${offset}`,
+        label: dateLabel,
+        isFlightDay: offset === 0,
         blocks,
       };
     });
-  }, [
-    selectedDayOffset,
-    visibleSchedule,
-    uniqueDayOffsets,
-    flight.originTimezone,
-    flight.destinationTimezone,
-  ]);
+  }, [selectedDayOffset, visibleSchedule, dayMetaList]);
 
   const highlightedEvent = useMemo(
     () => visibleSchedule.find(e => e.id === highlightedEventId) || null,
@@ -1114,129 +1075,53 @@ export default function Home() {
 
   if (!mounted) return null;
 
-  let originNowFormatted = '--:--';
-  let destNowFormatted = '--:--';
+  const mentalClockTz = prefs.shortTripStayHome
+    ? flight.originTimezone
+    : flight.destinationTimezone;
+  const mentalClockPlace = prefs.shortTripStayHome ? origShort : destShort;
+  let mentalClockTime = '--:--';
   try {
-    originNowFormatted = formatInTimeZone(now, flight.originTimezone, 'h:mm a');
-    destNowFormatted = formatInTimeZone(now, flight.destinationTimezone, 'h:mm a');
+    mentalClockTime = formatInTimeZone(now, mentalClockTz, 'h:mm a zzz');
   } catch {
     // Fallback if invalid timezone string
   }
 
-  const activeBannerEvent = primaryActiveEvent || nextEvent;
   const showInstallBanner =
     !isStandalone && !settings.installPromptDismissed && (Boolean(deferredInstallPrompt) || isIosSafari);
 
   return (
     <main className="main-container">
-      {/* Compact Header, Dual Clocks & Live "Right Now" Strip */}
+      {/* Ultra-Compact Single-Row Monochrome Header (Option A) */}
       <header className="top-bar surface-card">
         <div className="brand-row">
           <div className="brand-left">
             <div className="logo-badge">
               <Plane size={20} aria-hidden="true" />
             </div>
-            <div>
-              <h1>ChronoHealer</h1>
-              <p className="subtitle">
-                {circadianThemeLabel ? circadianThemeLabel : 'Offline Circadian Companion'}
-              </p>
-            </div>
+            <h1>ChronoHealer</h1>
           </div>
 
           <div className="header-right-controls">
-            <div className={`status-pill ${isOnline ? 'online' : 'offline'}`}>
-              {isOnline ? <Wifi size={13} aria-hidden="true" /> : <WifiOff size={13} aria-hidden="true" />}
-              <span>{isOnline ? 'Online' : 'Offline'}</span>
+            <div
+              className={`status-icon-badge ${isOnline ? 'online' : 'offline'}`}
+              role="status"
+              aria-label={isOnline ? 'Online' : 'Offline'}
+              title={isOnline ? 'Online' : 'Offline'}
+            >
+              {isOnline ? <Wifi size={18} aria-hidden="true" /> : <WifiOff size={18} aria-hidden="true" />}
             </div>
 
             <button
               type="button"
-              className="btn-secondary menu-trigger-btn"
-              aria-label="Open Settings, Calendar Export & Research Menu"
+              className="btn-secondary icon-only-btn"
+              aria-label="Settings, Plan Flight & Info Menu"
+              title="Settings & Menu"
               onClick={() => setIsMenuOpen(true)}
             >
-              <Settings size={16} aria-hidden="true" />
-              <span>Menu</span>
+              <Settings size={18} aria-hidden="true" />
             </button>
           </div>
         </div>
-
-        <div className="route-clock-strip">
-          <div className="clock-node">
-            <span className="clock-code">{origShort}</span>
-            <strong className="clock-time">{originNowFormatted}</strong>
-          </div>
-
-          <div className="shift-pill">
-            {prefs.shortTripStayHome && Math.abs(phaseSummary.shiftHours) >= 3
-              ? 'Home-Anchored'
-              : phaseSummary.direction === 'NONE'
-                ? 'No Time Shift'
-                : `${Math.abs(phaseSummary.shiftHours)}h ${
-                    phaseSummary.direction === 'EAST'
-                      ? 'East →'
-                      : phaseSummary.antidromic
-                        ? '← Antidromic'
-                        : '← West'
-                  }`}
-          </div>
-
-          <div className="clock-node right">
-            <span className="clock-code">{destShort}</span>
-            <strong className="clock-time">{destNowFormatted}</strong>
-          </div>
-        </div>
-
-        {/* Simplified Live "Right Now / Up Next" Banner */}
-        {activeBannerEvent && (
-          <div className="now-banner-strip">
-            <button
-              type="button"
-              className="now-banner-main"
-              onClick={() => handleFocusScheduleEvent(activeBannerEvent.id, activeBannerEvent.dayOffset)}
-            >
-              {renderEventBadge(activeBannerEvent.type)}
-              <div className="now-banner-text">
-                <span className="now-banner-kicker">
-                  {primaryActiveEvent ? (
-                    <>
-                      <span className="status-dot" /> RIGHT NOW ·{' '}
-                      {Math.max(1, differenceInMinutes(primaryActiveEvent.endTime, now))}m left
-                    </>
-                  ) : (
-                    <>
-                      UP NEXT ·{' '}
-                      {formatInTimeZone(
-                        activeBannerEvent.startTime,
-                        activeBannerEvent.displayTimezone,
-                        'EEE h:mm a'
-                      )}
-                    </>
-                  )}
-                </span>
-                <strong className="now-banner-title">{activeBannerEvent.title}</strong>
-                {secondaryActiveEvents.length > 0 && (
-                  <span className="now-banner-sub">
-                    +{secondaryActiveEvents.length} concurrent cue
-                    {secondaryActiveEvents.length > 1 ? 's' : ''} · Tap to view in Schedule
-                  </span>
-                )}
-              </div>
-              <ChevronRight size={17} aria-hidden="true" className="now-banner-arrow" />
-            </button>
-
-            <button
-              type="button"
-              className="btn-secondary now-delay-btn"
-              onClick={handleOpenDelayShifter}
-              title="Shift schedule for flight delay or diversion offline"
-            >
-              <AlertTriangle size={14} aria-hidden="true" className="warn-icon" />
-              <span>Delay</span>
-            </button>
-          </div>
-        )}
       </header>
 
       {/* Subtle Dismissible Mobile Home-Screen Install Suggestion */}
@@ -1248,8 +1133,8 @@ export default function Home() {
               <strong>Use Offline in Airplane Mode</strong>
               <span>
                 {deferredInstallPrompt
-                  ? 'Install Chrono Healer to your home screen for instant in-flight access.'
-                  : 'In Safari, tap Share then "Add to Home Screen" for offline in-flight access.'}
+                  ? 'Add to Home Screen for offline access.'
+                  : 'Safari: Share → Add to Home Screen.'}
               </span>
             </div>
           </div>
@@ -1271,37 +1156,14 @@ export default function Home() {
         </div>
       )}
 
-      {/* Streamlined 2-Tab Chronological Switcher */}
-      <nav className="mode-tabs" aria-label="Primary Views">
-        <button
-          type="button"
-          className={`tab-btn ${activeTab === 'PLANNER' ? 'active' : ''}`}
-          onClick={() => setActiveTab('PLANNER')}
-        >
-          <Sparkles size={16} aria-hidden="true" />
-          <span>1. Plan Trip</span>
-        </button>
-        <button
-          type="button"
-          className={`tab-btn ${activeTab === 'TIMELINE' ? 'active' : ''}`}
-          onClick={() => setActiveTab('TIMELINE')}
-        >
-          <Calendar size={16} aria-hidden="true" />
-          <span>2. Schedule</span>
-        </button>
-      </nav>
-
-      {/* VIEW 1: PLAN TRIP */}
+      {/* VIEW 1: PLAN FLIGHT (Default on first launch; accessible anytime via Gear Menu) */}
       {activeTab === 'PLANNER' && (
-        <div className="planner-stack">
+        <div className={`planner-stack ${savedTrips.length > 0 ? 'has-saved' : ''}`}>
           {savedTrips.length > 0 && (
             <aside className="saved-trips-section surface-card">
               <div className="section-title-row">
                 <Bookmark size={18} aria-hidden="true" className="info-icon" />
-                <div>
-                  <h2>Your Saved Trips ({savedTrips.length})</h2>
-                  <p className="muted-sm">Stored locally on this device for offline access.</p>
-                </div>
+                <h2>Saved Trips ({savedTrips.length})</h2>
               </div>
 
               <div className="saved-list">
@@ -1338,7 +1200,19 @@ export default function Home() {
           )}
 
           <section className="form-section surface-card">
-            <h2>Plan a Flight</h2>
+            <div className="planner-header-bar">
+              <h2>Plan a Flight</h2>
+              {savedTrips.length > 0 && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => setActiveTab('TIMELINE')}
+                >
+                  <ArrowLeft size={15} aria-hidden="true" />
+                  <span>Schedule</span>
+                </button>
+              )}
+            </div>
 
             <div className="input-group">
               <label htmlFor="flight-num-input">Flight Number (Optional)</label>
@@ -1590,92 +1464,65 @@ export default function Home() {
         </div>
       )}
 
-      {/* VIEW 2: SCHEDULE */}
+      {/* VIEW 2: SCHEDULE (Default screen once a flight is saved; responsive 2-col in landscape) */}
       {activeTab === 'TIMELINE' && (
         <section className="timeline-section">
-          <div className="timeline-header surface-card">
-            <div className="timeline-title-bar">
-              <div>
-                <h2>Circadian Schedule</h2>
-                <p className="muted-sm">
+          <div className="timeline-left-col">
+            <div className="timeline-header surface-card">
+              <div className="timeline-title-bar">
+                <h2>
                   {origShort} → {destShort}
-                  {!settings.showAdvancedOptions ? ' · Simple Mode' : ' · Advanced Mode'}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={handleExportICS}
-                className="btn-secondary"
-                title="Download .ics file for Apple, Google, or Outlook Calendar"
-              >
-                <Download size={15} aria-hidden="true" />
-                <span>Calendar (.ics)</span>
-              </button>
-            </div>
-
-            {/* Day Filter Pills */}
-            <div className="day-pills-scroll" role="tablist" aria-label="Select Trip Day">
-              {uniqueDayOffsets.map(offset => (
+                </h2>
                 <button
-                  key={offset}
+                  type="button"
+                  onClick={handleExportICS}
+                  className="btn-secondary"
+                  title="Download .ics calendar file"
+                  aria-label="Export Calendar (.ics)"
+                >
+                  <Download size={15} aria-hidden="true" />
+                  <span>.ics</span>
+                </button>
+              </div>
+
+              {/* Day Filter Pills (Majority Calendar Date + "All") */}
+              <div className="day-pills-scroll" role="tablist" aria-label="Select Day">
+                {dayMetaList.map(d => (
+                  <button
+                    key={d.offset}
+                    type="button"
+                    role="tab"
+                    aria-selected={selectedDayOffset === d.offset}
+                    className={`day-pill ${selectedDayOffset === d.offset ? 'active' : ''}`}
+                    onClick={() => {
+                      setSelectedDayOffset(d.offset);
+                      setHighlightedEventId(null);
+                      setExpandedEventId(null);
+                    }}
+                  >
+                    {d.offset === 0 && <Plane size={13} aria-hidden="true" />}
+                    <span>{d.dateLabel}</span>
+                  </button>
+                ))}
+                <button
                   type="button"
                   role="tab"
-                  aria-selected={selectedDayOffset === offset}
-                  className={`day-pill ${selectedDayOffset === offset ? 'active' : ''}`}
+                  aria-selected={selectedDayOffset === 'ALL'}
+                  className={`day-pill ${selectedDayOffset === 'ALL' ? 'active' : ''}`}
                   onClick={() => {
-                    setSelectedDayOffset(offset);
+                    setSelectedDayOffset('ALL');
                     setHighlightedEventId(null);
+                    setExpandedEventId(null);
                   }}
                 >
-                  {offset === 0
-                    ? '✈️ Flight Day'
-                    : offset < 0
-                      ? `Day ${offset}`
-                      : `Day +${offset}`}
+                  All
                 </button>
-              ))}
-              <button
-                type="button"
-                role="tab"
-                aria-selected={selectedDayOffset === 'ALL'}
-                className={`day-pill ${selectedDayOffset === 'ALL' ? 'active' : ''}`}
-                onClick={() => {
-                  setSelectedDayOffset('ALL');
-                  setHighlightedEventId(null);
-                }}
-              >
-                All Days ({visibleSchedule.length})
-              </button>
-            </div>
+              </div>
 
-            {/* Single-Day 100%-Fit Visual Timeline (Simple Mode hides Cues lane per Option B) */}
-            {swimlaneModel && (
-              <div className="visual-band-container" aria-label="Circadian Visual Timeline">
-                <div className="swimlane-header-bar">
-                  <div className="swimlane-title-meta">
-                    <strong>Visual Timeline</strong>
-                    <span>{swimlaneModel.dateRangeTitle}</span>
-                  </div>
-
-                  <button
-                    type="button"
-                    className={`btn-secondary zoom-toggle-btn ${isTimelineExpanded ? 'active' : ''}`}
-                    aria-pressed={isTimelineExpanded}
-                    onClick={() => setIsTimelineExpanded(prev => !prev)}
-                  >
-                    {isTimelineExpanded ? (
-                      <>
-                        <Minimize2 size={15} aria-hidden="true" />
-                        <span>Compact</span>
-                      </>
-                    ) : (
-                      <>
-                        <Maximize2 size={15} aria-hidden="true" />
-                        <span>Expand View</span>
-                      </>
-                    )}
-                  </button>
-                </div>
+              {/* Single-Day 100%-Fit Visual Timeline */}
+              {swimlaneModel && (
+                <div className="visual-band-container" aria-label="Circadian Visual Timeline">
+                  <div className="swimlane-range-caption">{swimlaneModel.dateRangeTitle}</div>
 
                 <div className="swimlane-chart no-scroll">
                   <div className="swimlane-gutter" aria-hidden="true">
@@ -1731,7 +1578,7 @@ export default function Home() {
                         ))}
 
                         {lane.segments.map(seg => {
-                          const showText = isTimelineExpanded ? seg.widthPct >= 8 : seg.widthPct >= 14;
+                          const showText = seg.widthPct >= 15;
                           const topPx =
                             swimlaneModel.padY +
                             seg.subRow * (swimlaneModel.pillH + swimlaneModel.rowGap);
@@ -1742,7 +1589,7 @@ export default function Home() {
                               type="button"
                               className={`swimlane-pill ${seg.type.toLowerCase()} ${
                                 highlightedEventId === seg.id ? 'selected' : ''
-                              } ${isTimelineExpanded ? 'expanded' : 'compact'}`}
+                              }`}
                               style={{
                                 left: `${seg.leftPct.toFixed(2)}%`,
                                 width: `${Math.max(2.5, seg.widthPct).toFixed(2)}%`,
@@ -1756,7 +1603,7 @@ export default function Home() {
                               {showText && (
                                 <span className="swimlane-pill-content">
                                   <span className="swimlane-pill-text">{seg.shortLabel}</span>
-                                  {isTimelineExpanded && seg.widthPct >= 13 && (
+                                  {seg.widthPct >= 16 && (
                                     <span className="swimlane-pill-time">{seg.shortTime}</span>
                                   )}
                                 </span>
@@ -1813,12 +1660,6 @@ export default function Home() {
             {/* All Days Stacked 24h Strips */}
             {selectedDayOffset === 'ALL' && allDaysStrips.length > 0 && (
               <div className="visual-band-container" aria-label="Multi-Day Shift Progression">
-                <div className="swimlane-header-bar">
-                  <div className="swimlane-title-meta">
-                    <strong>Multi-Day Shift Progression</strong>
-                    <span>Tap any day row to view its daily timeline</span>
-                  </div>
-                </div>
                 <div className="all-days-strips">
                   <div className="all-days-axis">
                     <span>00:00</span>
@@ -1832,9 +1673,15 @@ export default function Home() {
                       key={strip.offset}
                       type="button"
                       className="all-days-row"
-                      onClick={() => setSelectedDayOffset(strip.offset)}
+                      onClick={() => {
+                        setSelectedDayOffset(strip.offset);
+                        setExpandedEventId(null);
+                      }}
                     >
-                      <span className="all-days-label">{strip.label}</span>
+                      <span className="all-days-label">
+                        {strip.isFlightDay && <Plane size={12} aria-hidden="true" />}
+                        <span>{strip.label}</span>
+                      </span>
                       <span className="all-days-bar">
                         {strip.blocks.map(b => (
                           <span
@@ -1850,124 +1697,179 @@ export default function Home() {
                 </div>
               </div>
             )}
+            </div>
           </div>
 
-          {/* Agenda List with Bulk Expand/Collapse Tooltips & Live Sleep/Meal Logging */}
-          <div className="agenda-card surface-card" role="region" aria-label="Circadian Orders">
-            <div className="agenda-toolbar">
-              <span className="agenda-count-label">
-                {filteredSchedule.length} Circadian Orders
-              </span>
-              <button
-                type="button"
-                className="btn-secondary agenda-expand-btn"
-                onClick={handleToggleExpandAll}
-              >
-                <ChevronsUpDown size={14} aria-hidden="true" />
-                <span>{areAllVisibleExpanded ? 'Collapse All' : 'Expand All'}</span>
-              </button>
-            </div>
+          {/* Right Column: Exclusive Single-Open Agenda List & Travel Tips */}
+          <div className="timeline-right-col">
+            <div className="agenda-card surface-card" role="region" aria-label="Schedule">
+              {filteredSchedule.map(event => {
+                let startTimeShort = '';
+                let endTimeShort = '';
+                let dateBadge = '';
+                let defaultStartLocal = '';
+                let defaultEndLocal = '';
+                try {
+                  startTimeShort = formatInTimeZone(event.startTime, event.displayTimezone, 'h:mm a');
+                  endTimeShort = formatInTimeZone(
+                    event.endTime,
+                    event.displayTimezone,
+                    'h:mm a zzz'
+                  );
+                  dateBadge = formatInTimeZone(event.startTime, event.displayTimezone, 'EEE, MMM d');
+                  defaultStartLocal = formatInTimeZone(
+                    event.startTime,
+                    event.displayTimezone,
+                    "yyyy-MM-dd'T'HH:mm"
+                  );
+                  defaultEndLocal = formatInTimeZone(
+                    event.endTime,
+                    event.displayTimezone,
+                    "yyyy-MM-dd'T'HH:mm"
+                  );
+                } catch {
+                  startTimeShort = format(event.startTime, 'h:mm a');
+                  endTimeShort = format(event.endTime, 'h:mm a');
+                  dateBadge = format(event.startTime, 'EEE, MMM d');
+                }
 
-            {filteredSchedule.map(event => {
-              let startTimeShort = '';
-              let endTimeShort = '';
-              let dateBadge = '';
-              let defaultStartLocal = '';
-              let defaultEndLocal = '';
-              try {
-                startTimeShort = formatInTimeZone(event.startTime, event.displayTimezone, 'h:mm a');
-                endTimeShort = formatInTimeZone(
-                  event.endTime,
-                  event.displayTimezone,
-                  'h:mm a zzz'
-                );
-                dateBadge = formatInTimeZone(event.startTime, event.displayTimezone, 'EEE, MMM d');
-                defaultStartLocal = formatInTimeZone(
-                  event.startTime,
-                  event.displayTimezone,
-                  "yyyy-MM-dd'T'HH:mm"
-                );
-                defaultEndLocal = formatInTimeZone(
-                  event.endTime,
-                  event.displayTimezone,
-                  "yyyy-MM-dd'T'HH:mm"
-                );
-              } catch {
-                startTimeShort = format(event.startTime, 'h:mm a');
-                endTimeShort = format(event.endTime, 'h:mm a');
-                dateBadge = format(event.startTime, 'EEE, MMM d');
-              }
+                const sleepStartVal = sleepStartDrafts[event.dayOffset] ?? defaultStartLocal;
+                const sleepEndVal = sleepEndDrafts[event.dayOffset] ?? defaultEndLocal;
+                const mealStartVal = mealStartDrafts[event.dayOffset] ?? defaultStartLocal;
+                const isExpanded = expandedEventId === event.id;
+                const isCurrentNow = primaryActiveEvent?.id === event.id;
 
-              const sleepStartVal = sleepStartDrafts[event.dayOffset] ?? defaultStartLocal;
-              const sleepEndVal = sleepEndDrafts[event.dayOffset] ?? defaultEndLocal;
-              const mealStartVal = mealStartDrafts[event.dayOffset] ?? defaultStartLocal;
+                return (
+                  <details
+                    key={event.id}
+                    id={`agenda-row-${event.id}`}
+                    className={`agenda-row ${event.type.toLowerCase()} ${
+                      highlightedEventId === event.id ? 'highlighted' : ''
+                    }`}
+                    open={isExpanded}
+                  >
+                    <summary
+                      className="agenda-summary"
+                      onClick={e => {
+                        e.preventDefault();
+                        setExpandedEventId(prev => (prev === event.id ? null : event.id));
+                      }}
+                    >
+                      {renderEventBadge(event.type)}
 
-              return (
-                <details
-                  key={event.id}
-                  id={`agenda-row-${event.id}`}
-                  className={`agenda-row ${event.type.toLowerCase()} ${
-                    highlightedEventId === event.id ? 'highlighted' : ''
-                  }`}
-                  open={!!expandedEventIds[event.id]}
-                  onToggle={e => {
-                    const isOpen = (e.currentTarget as HTMLDetailsElement).open;
-                    setExpandedEventIds(prev =>
-                      prev[event.id] === isOpen ? prev : { ...prev, [event.id]: isOpen }
-                    );
-                  }}
-                >
-                  <summary className="agenda-summary">
-                    {renderEventBadge(event.type)}
+                      <div className="agenda-main">
+                        <div className="agenda-meta-line">
+                          <span className="agenda-time">
+                            {startTimeShort} – {endTimeShort}
+                          </span>
+                          <span className="agenda-date-chip">
+                            {isCurrentNow && <span className="now-pill">Now</span>}
+                            {event.isLoggedActual && <span className="logged-pill">Logged</span>}
+                            {selectedDayOffset === 'ALL'
+                              ? `${dayLabelMap.get(event.dayOffset) || dateBadge}`
+                              : dateBadge}
+                          </span>
+                        </div>
+                        <strong className="agenda-title">{event.title}</strong>
+                        <span className="agenda-desc">{event.description}</span>
 
-                    <div className="agenda-main">
-                      <div className="agenda-meta-line">
-                        <span className="agenda-time">
-                          {startTimeShort} – {endTimeShort}
-                        </span>
-                        <span className="agenda-date-chip">
-                          {event.isLoggedActual && (
-                            <span className="logged-pill">Logged</span>
-                          )}
-                          {selectedDayOffset === 'ALL'
-                            ? `${
-                                event.dayOffset === 0
-                                  ? 'Flight Day'
-                                  : event.dayOffset < 0
-                                    ? `Day ${event.dayOffset}`
-                                    : `Day +${event.dayOffset}`
-                              } · ${dateBadge}`
-                            : dateBadge}
-                        </span>
-                      </div>
-                      <strong className="agenda-title">{event.title}</strong>
-                      <span className="agenda-desc">{event.description}</span>
-                    </div>
-
-                    <ChevronRight size={18} aria-hidden="true" className="agenda-chevron" />
-                  </summary>
-
-                  <div className="agenda-science">
-                    <Info size={15} aria-hidden="true" />
-                    <div className="agenda-science-body">
-                      <span>{event.explanation}</span>
-                      {event.citationIds && event.citationIds.length > 0 && (
-                        <span className="footnote-links" aria-label="Research citations">
-                          {event.citationIds.map(cid => (
+                        {event.type === 'FLIGHT' && (
+                          <div className="flight-inline-actions">
                             <button
-                              key={cid}
                               type="button"
-                              className="footnote-btn"
-                              title="View scientific reference"
-                              onClick={() => handleOpenCitation(cid)}
+                              className="btn-secondary inline-delay-btn"
+                              onClick={e => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setExpandedEventId(event.id);
+                                setDelayDrawerOpen(prev => !prev);
+                              }}
                             >
-                              [{cid}]
+                              <AlertTriangle size={14} aria-hidden="true" className="warn-icon" />
+                              <span>{delayDrawerOpen ? 'Hide Delay' : 'Delay / Re-route'}</span>
                             </button>
-                          ))}
-                        </span>
-                      )}
+                          </div>
+                        )}
+                      </div>
+
+                      <ChevronRight size={18} aria-hidden="true" className="agenda-chevron" />
+                    </summary>
+
+                    <div className="agenda-science">
+                      <Info size={15} aria-hidden="true" />
+                      <div className="agenda-science-body">
+                        <span>{event.explanation}</span>
+                        {event.type === 'FLIGHT' && (
+                          <span className="mental-clock-inline">
+                            {' '}
+                            <strong>Mental Clock ({mentalClockPlace}):</strong> {mentalClockTime} now.
+                          </span>
+                        )}
+                        {event.citationIds && event.citationIds.length > 0 && (
+                          <span className="footnote-links" aria-label="Research citations">
+                            {event.citationIds.map(cid => (
+                              <button
+                                key={cid}
+                                type="button"
+                                className="footnote-btn"
+                                title="View scientific reference"
+                                onClick={() => handleOpenCitation(cid)}
+                              >
+                                [{cid}]
+                              </button>
+                            ))}
+                          </span>
+                        )}
+                      </div>
                     </div>
-                  </div>
+
+                    {/* Inline Offline Delay / Re-Route Controls right on the Flight item */}
+                    {event.type === 'FLIGHT' && (delayDrawerOpen || Boolean(delayNotice)) && (
+                      <div className="actual-log-panel">
+                        <div className="actual-log-header">
+                          <strong>Shift Flight Offline</strong>
+                        </div>
+                        <div className="delay-buttons-row">
+                          <button type="button" className="btn-chip" onClick={() => handleQuickDelay(-30)}>
+                            -30m
+                          </button>
+                          <button type="button" className="btn-chip" onClick={() => handleQuickDelay(30)}>
+                            +30m
+                          </button>
+                          <button type="button" className="btn-chip" onClick={() => handleQuickDelay(60)}>
+                            +1h
+                          </button>
+                          <button type="button" className="btn-chip" onClick={() => handleQuickDelay(120)}>
+                            +2h
+                          </button>
+                        </div>
+
+                        <div className="reroute-row">
+                          <input
+                            list="locations-datalist"
+                            placeholder="Divert airport (optional, e.g. CDG)"
+                            value={rerouteInput}
+                            onChange={e => setRerouteInput(e.target.value)}
+                          />
+                          {rerouteInput.trim() && (
+                            <button
+                              type="button"
+                              className="btn-secondary"
+                              onClick={() => handleQuickDelay(0)}
+                            >
+                              Apply Re-route
+                            </button>
+                          )}
+                        </div>
+
+                        {delayNotice && (
+                          <p className="delay-feedback">
+                            <CheckCircle2 size={16} aria-hidden="true" />
+                            <span>{delayNotice}</span>
+                          </p>
+                        )}
+                      </div>
+                    )}
 
                   {/* Live Sleep & Meal Actual-Time Logging (Revealed in Advanced Mode) */}
                   {settings.showAdvancedOptions && event.type === 'SLEEP' && (
@@ -2098,102 +2000,34 @@ export default function Home() {
             })}
           </div>
 
-          {/* Collapsible Offline Delay / Re-Route Shifter */}
-          <details
-            id="delay-shifter-card"
-            className="surface-card disclosure-card schedule-tool-card"
-            open={delayDrawerOpen || Boolean(delayNotice)}
-            onToggle={e => setDelayDrawerOpen((e.currentTarget as HTMLDetailsElement).open)}
-          >
-            <summary className="disclosure-summary">
-              <div className="summary-left">
-                <AlertTriangle size={18} aria-hidden="true" className="warn-icon" />
-                <div>
-                  <strong>Flight Delayed or Re-routed?</strong>
-                  <span className="summary-sub">Shift times or divert airport 100% offline</span>
-                </div>
-              </div>
-              <ChevronRight size={18} aria-hidden="true" className="disclosure-chevron" />
-            </summary>
-
-            <div className="disclosure-body">
-              <div className="delay-buttons-row">
-                <button type="button" className="btn-chip" onClick={() => handleQuickDelay(-30)}>
-                  -30m Early
-                </button>
-                <button type="button" className="btn-chip" onClick={() => handleQuickDelay(30)}>
-                  +30m Delay
-                </button>
-                <button type="button" className="btn-chip" onClick={() => handleQuickDelay(60)}>
-                  +1h Delay
-                </button>
-                <button type="button" className="btn-chip" onClick={() => handleQuickDelay(120)}>
-                  +2h Delay
-                </button>
-              </div>
-
-              <div className="reroute-row">
-                <input
-                  list="locations-datalist"
-                  placeholder="Diverted airport code or city (optional, e.g. CDG)"
-                  value={rerouteInput}
-                  onChange={e => setRerouteInput(e.target.value)}
-                />
-                {rerouteInput.trim() && (
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    onClick={() => handleQuickDelay(0)}
-                  >
-                    Apply Re-route
-                  </button>
-                )}
-              </div>
-
-              {delayNotice && (
-                <p className="delay-feedback">
-                  <CheckCircle2 size={16} aria-hidden="true" />
-                  <span>{delayNotice}</span>
-                </p>
-              )}
-            </div>
-          </details>
-
-          {/* Adaptation Tips (Hidden in Simple Mode; shown when Advanced Options is ON) */}
-          {settings.showAdvancedOptions && (
-            <details className="surface-card disclosure-card schedule-tool-card">
-              <summary className="disclosure-summary">
-                <div className="summary-left">
-                  <Droplets size={18} aria-hidden="true" className="info-icon" />
-                  <div>
-                    <strong>In-Flight Hydration &amp; Adaptation Tips</strong>
-                    <span className="summary-sub">
-                      {prefs.shortTripStayHome
-                        ? 'Short-trip home-anchor mode'
-                        : `${prefs.speed.toLowerCase()} pace (${Math.abs(phaseSummary.shiftHours)}h shift)`}
-                    </span>
+            {/* Travel Tips (Hidden in Simple Mode; shown when Advanced Options is ON) */}
+            {settings.showAdvancedOptions && (
+              <details className="surface-card disclosure-card schedule-tool-card">
+                <summary className="disclosure-summary">
+                  <div className="summary-left">
+                    <Droplets size={18} aria-hidden="true" className="info-icon" />
+                    <strong>Travel Tips</strong>
                   </div>
+                  <ChevronRight size={18} aria-hidden="true" className="disclosure-chevron" />
+                </summary>
+                <div className="disclosure-body">
+                  <ul className="tips-list">
+                    <li>
+                      <strong>Mental Clock ({mentalClockPlace}):</strong> Switch your watch upon
+                      boarding — it is currently <strong>{mentalClockTime}</strong>.
+                    </li>
+                    <li>
+                      <strong>Hydration &amp; Alcohol:</strong> Drink ~250ml water per hour in flight;
+                      avoid alcohol, which fragments REM sleep.
+                    </li>
+                    <li>
+                      <strong>Caffeine Cutoff:</strong> Stop caffeine at least 7h before target sleep.
+                    </li>
+                  </ul>
                 </div>
-                <ChevronRight size={18} aria-hidden="true" className="disclosure-chevron" />
-              </summary>
-              <div className="disclosure-body">
-                <ul className="tips-list">
-                  <li>
-                    <strong>Mental Clock:</strong> Switch your watch to{' '}
-                    {prefs.shortTripStayHome ? origShort : destShort} time upon boarding.
-                  </li>
-                  <li>
-                    <strong>Hydration &amp; Alcohol:</strong> Drink ~250ml water per hour in flight;
-                    avoid alcohol, which fragments REM sleep.
-                  </li>
-                  <li>
-                    <strong>Caffeine Cutoff:</strong> Stop all caffeine at least 7 hours before your
-                    target sleep window.
-                  </li>
-                </ul>
-              </div>
-            </details>
-          )}
+              </details>
+            )}
+          </div>
         </section>
       )}
 
@@ -2224,6 +2058,22 @@ export default function Home() {
           </div>
 
           <div className="dialog-content">
+            {/* 0. Flight Navigation */}
+            <section className="settings-group">
+              <h3>Flight</h3>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => {
+                  setIsMenuOpen(false);
+                  setActiveTab('PLANNER');
+                }}
+              >
+                <Plane size={16} aria-hidden="true" />
+                <span>Plan or Switch Flight</span>
+              </button>
+            </section>
+
             {/* 1. Display & Theme Settings */}
             <section className="settings-group">
               <h3>Appearance</h3>
@@ -2415,13 +2265,25 @@ export default function Home() {
                 <p>
                   <strong>ChronoHealer v{APP_VERSION}</strong> · Offline-First Monochrome Circadian PWA
                 </p>
+                <blockquote className="attribution-epigraph">
+                  &ldquo;Intellectual Property is a lie, but attribution is an honor&rdquo;
+                </blockquote>
                 <p>
-                  <strong>License:</strong> MIT License (Copyright &copy; 2026 Sasha R). Provided
-                  for informational and educational purposes only—not medical advice.
+                  <strong>Land Acknowledgment:</strong> This project was created on the ancestral,
+                  traditional, and unceded homelands of the Mutsun, Tamien, Chochenyo, and Ohlone
+                  peoples. We honor their enduring stewardship, sovereignty, and living presence.
                 </p>
                 <p>
-                  <strong>Attribution &amp; Notices:</strong> Full third-party notices and
-                  chronobiology citations live in{' '}
+                  <strong>Authorship:</strong> This software was designed by a transgender person.
+                </p>
+                <p>
+                  <strong>AI Transparency:</strong> Developed collaboratively by Sasha R with AI
+                  architectural, coding, and verification assistance, reviewed through deterministic
+                  pre-flight test gates.
+                </p>
+                <p>
+                  <strong>Attribution:</strong> Built with gratitude to the open-source communities,
+                  research papers, and clean-room inspirations documented in{' '}
                   <a
                     href="https://github.com/SRINIOLO2/JetLagCalculator/blob/main/THIRD_PARTY_NOTICES.md"
                     target="_blank"
@@ -2435,6 +2297,19 @@ export default function Home() {
                   </a>
                   ; timezone math via IANA TZDB (<code>Intl</code> &amp; <code>date-fns-tz</code>);
                   icons by Lucide (ISC); built with Next.js &amp; React (MIT).
+                </p>
+                <p>
+                  <strong>Licensing:</strong> Copyright (c) 2026 Sasha R — MIT License. Provided for
+                  informational and educational purposes only—not medical advice. Third-party
+                  component licenses are listed in{' '}
+                  <a
+                    href="https://github.com/SRINIOLO2/JetLagCalculator/blob/main/THIRD_PARTY_NOTICES.md"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    THIRD_PARTY_NOTICES.md
+                  </a>
+                  .
                 </p>
               </div>
             </details>

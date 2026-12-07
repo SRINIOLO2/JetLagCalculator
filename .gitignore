@@ -20,6 +20,7 @@ next-env.d.ts
 
 # environment variables & local secrets
 .env
+token.json
 .env.local
 .env.development.local
 .env.test.local

@@ -1,6 +1,7 @@
 [project]
 name = "ChronoHealer"
 archetype = "static_webapp"
+repo_kind = "app"
 visibility = "public"
 
 [land_acknowledgment]

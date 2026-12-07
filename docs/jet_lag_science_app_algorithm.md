@@ -15,7 +15,7 @@ status: complete
 # Jet Lag Science, Mitigation & App Algorithm
 
 > [!abstract] Executive Summary
-> Jet lag (desynchronosis) occurs when the body's internal master clock—the **Suprachiasmatic Nucleus (SCN)**—is misaligned with the external light-dark cycle of a new time zone. Building an effective jet lag mitigation app (like **Timeshifter** or **Sleep Junkie**) requires estimating a user's biological phase markers and prescribing precisely timed **zeitgebers** (time-givers), primarily light, darkness, and melatonin, to shift the circadian pacemaker as rapidly and safely as possible.
+> Jet lag (desynchronosis) occurs when the body's internal primary clock—the **Suprachiasmatic Nucleus (SCN)**—is misaligned with the external light-dark cycle of a new time zone. Building an effective jet lag mitigation app (like **Timeshifter** or **Sleep Junkie**) requires estimating a user's biological phase markers and prescribing precisely timed **zeitgebers** (time-givers), primarily light, darkness, and melatonin, to shift the circadian pacemaker as rapidly and safely as possible.
 
 ---
 
